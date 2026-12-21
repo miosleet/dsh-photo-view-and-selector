@@ -261,3 +261,42 @@ test('single-column zoom text adds the percent sign exactly once', () => {
   assert.match(source, /'1 列 · \{pct\}': '1 column · \{pct\}'/)
   assert.doesNotMatch(source, /'1 列 · \{pct\}%'/)
 })
+
+test('grouped grid layout adds headers and gaps, maps names to tiles, and keeps placeholder slots per group', () => {
+  const { definition, fakeReact } = loadFactory()
+  const helpers = definition.factory(() => fakeReact).__helpers
+  const images = Array.from({ length: 6 }, (_, i) => ({ name: `img_${i}` }))
+  const groups = [['img_0', 'img_2'], ['img_1', 'img_5', 'img_3', 'img_4']]
+  const layout = helpers.buildGridLayout(0, 1000, images, groups, 0, null)
+  assert.equal(layout.cols, 10)
+  assert.equal(layout.tile, 100)
+  assert.equal(layout.grouped, true)
+  assert.equal(layout.sections.length, 2)
+  assert.equal(layout.sections[0].headerTop, 0)
+  assert.equal(layout.sections[0].tileTop, 34)
+  assert.equal(layout.sections[1].headerTop, 34 + 100 + 12)
+  assert.equal(layout.sections[1].tileTop, 180)
+  assert.equal(layout.contentHeight, 280)
+  assert.equal(layout.positions[0].top, 34)
+  assert.equal(layout.positions[0].left, 0)
+  assert.equal(layout.positions[2].left, 100)
+  assert.equal(layout.positions[1].top, 180)
+  assert.equal(layout.positions[3].left, 200)
+
+  const headers = helpers.collectVisibleHeaders(layout, 0, 320, 0)
+  assert.deepEqual(headers.map((item) => item.sectionIndex), [0, 1])
+  const tiles = helpers.collectVisibleTiles(layout, 0, 320, 0)
+  assert.equal(tiles.length, 6)
+  assert.equal(tiles.find((item) => item.index === 0).top, 34)
+  assert.equal(tiles.find((item) => item.index === 1).top, 180)
+  assert.equal(helpers.layoutHitTest(layout, 5, 10), null) // group header is not a tile
+  assert.equal(helpers.layoutHitTest(layout, 5, 40).index, 0)
+  assert.equal(helpers.layoutHitTest(layout, 205, 200).index, 3)
+
+  const shifted = helpers.buildGridLayout(0, 1000, images, [images.map((item) => item.name)], 3, null)
+  assert.equal(shifted.sections[0].rows, 1)
+  assert.equal(shifted.positions[0].left, 300)
+  assert.equal(shifted.positions[2].left, 500)
+  assert.equal(helpers.layoutHitTest(shifted, 5, 40), null) // placeholder slot
+  assert.equal(helpers.layoutHitTest(shifted, 305, 40).index, 0)
+})

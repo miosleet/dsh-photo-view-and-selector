@@ -25,8 +25,10 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import traceback
 import warnings
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 warnings.filterwarnings("ignore")
@@ -77,12 +79,16 @@ _FONT_CANDIDATES = (
 )
 
 
+_EMIT_LOCK = threading.Lock()
+
+
 def emit(obj):
     """向 stdout 写一行 UTF-8 JSON，不经过文本缓冲。"""
 
     data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    sys.stdout.buffer.write(data + b"\n")
-    sys.stdout.buffer.flush()
+    with _EMIT_LOCK:
+        sys.stdout.buffer.write(data + b"\n")
+        sys.stdout.buffer.flush()
 
 
 def progress(current, total, message=None):
@@ -178,6 +184,147 @@ def load_source(path, full=False, max_edge=None):
     if max_edge and max(image.size) > max_edge:
         image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
     return image
+
+
+def _dhash(image):
+    """64 位 difference hash：比较 9×8 灰度图的横向相邻像素。"""
+
+    gray = flatten_rgb(image).convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+    pixels = list(gray.getdata())
+    bits = 0
+    for row_index in range(8):
+        row = pixels[row_index * 9:(row_index + 1) * 9]
+        for column in range(8):
+            bits = (bits << 1) | (1 if row[column] > row[column + 1] else 0)
+    return bits
+
+
+def _ahash(image):
+    """64 位 average hash：比较 8×8 灰度图与平均亮度。"""
+
+    gray = flatten_rgb(image).convert("L").resize((8, 8), Image.Resampling.LANCZOS)
+    pixels = list(gray.getdata())
+    average = sum(pixels) / max(1, len(pixels))
+    bits = 0
+    for value in pixels:
+        bits = (bits << 1) | (1 if value >= average else 0)
+    return bits
+
+
+def _fingerprint(item):
+    name = str(item.get("name") or Path(str(item.get("path", ""))).name)
+    image = load_source(str(item.get("path", "")), full=False)
+    width, height = image.size
+    aspect = float(width) / max(1.0, float(height))
+    # 哈希只需要很小的灰度图；先缩小工作副本，避免大图在两次 resize 间占用内存。
+    if max(image.size) > 128:
+        image.thumbnail((128, 128), Image.Resampling.LANCZOS)
+    return {
+        "name": name,
+        "dhash": _dhash(image),
+        "ahash": _ahash(image),
+        "aspect": aspect,
+    }
+
+
+def cmd_group(args):
+    """计算 dHash/aHash 指纹，并用并查集把近似图片合并成组。"""
+
+    items = args.get("items")
+    if not isinstance(items, list):
+        raise ValueError("items 必须是图片列表")
+    total = len(items)
+    try:
+        d_threshold = int(args.get("dThreshold", 6))
+        a_threshold = int(args.get("aThreshold", 8))
+        aspect_tolerance = float(args.get("aspectTolerance", 0.04))
+        requested_workers = int(args.get("workers") or min(4, os.cpu_count() or 2))
+    except (TypeError, ValueError) as error:
+        raise ValueError("分组阈值或线程数参数无效") from error
+    if d_threshold < 0 or a_threshold < 0 or aspect_tolerance < 0:
+        raise ValueError("分组阈值不能为负数")
+    workers = max(1, min(8, requested_workers))
+
+    results = [None] * total
+    failed = []
+    progress(0, total, "正在读取并计算图片指纹…")
+
+    def work(position, item):
+        try:
+            row = _fingerprint(item)
+            return position, row, None
+        except Exception as error:  # 单张损坏不影响其他图片继续分组
+            name = str((item or {}).get("name") or Path(str((item or {}).get("path", ""))).name)
+            return position, None, {"name": name, "error": str(error) or error.__class__.__name__}
+
+    done = 0
+    if total:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(work, position, item) for position, item in enumerate(items)]
+            for future in as_completed(futures):
+                position, row, error = future.result()
+                if row is not None:
+                    results[position] = row
+                else:
+                    failed.append(error)
+                done += 1
+                progress(done, total, "正在计算图片指纹 {done}/{total}".format(done=done, total=total))
+
+    parent = list(range(total))
+    rank = [0] * total
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left, right):
+        left_root, right_root = find(left), find(right)
+        if left_root == right_root:
+            return
+        if rank[left_root] < rank[right_root]:
+            left_root, right_root = right_root, left_root
+        parent[right_root] = left_root
+        if rank[left_root] == rank[right_root]:
+            rank[left_root] += 1
+
+    progress(total, total, "正在比较图片指纹并整理分组…")
+    for right in range(total):
+        right_row = results[right]
+        if right_row is None:
+            continue
+        for left in range(right):
+            left_row = results[left]
+            if left_row is None:
+                continue
+            aspect = max(left_row["aspect"], right_row["aspect"], 1e-9)
+            if abs(left_row["aspect"] - right_row["aspect"]) / aspect > aspect_tolerance:
+                continue
+            if (left_row["dhash"] ^ right_row["dhash"]).bit_count() > d_threshold:
+                continue
+            if (left_row["ahash"] ^ right_row["ahash"]).bit_count() > a_threshold:
+                continue
+            union(left, right)
+
+    grouped = {}
+    order = []
+    for position, item in enumerate(items):
+        root = find(position)
+        if root not in grouped:
+            grouped[root] = []
+            order.append(root)
+        grouped[root].append(results[position]["name"] if results[position] else str((item or {}).get("name") or Path(str((item or {}).get("path", ""))).name))
+
+    return {
+        "groups": [grouped[root] for root in order],
+        "count": len(order),
+        "total": total,
+        "failed": failed,
+        "dThreshold": d_threshold,
+        "aThreshold": a_threshold,
+        "aspectTolerance": aspect_tolerance,
+    }
 
 
 def get_font(size):
@@ -782,6 +929,7 @@ COMMANDS = {
     "batch": cmd_batch,
     "single": cmd_single,
     "recycle": cmd_recycle,
+    "group": cmd_group,
 }
 
 

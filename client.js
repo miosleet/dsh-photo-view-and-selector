@@ -234,6 +234,28 @@ window.__ModuleLoader__.load({
       '正在导出单张图片': 'Exporting the edited image',
       '正在处理…': 'Working…',
       '操作失败': 'Operation failed',
+      // similar-image grouping
+      '按 dHash/aHash 指纹将相似图片分组（会重新读取全部图片，可能较慢）': 'Group similar images by dHash/aHash fingerprints (all images are read again; this may take a while)',
+      '相似分组': 'Group similar',
+      '选择这一组': 'Select this group',
+      '取消选择这一组': 'Deselect this group',
+      '选择第 {index} 组的全部图片': 'Select all images in group {index}',
+      '第 {index} 组 · {count} 张': 'Group {index} · {count} images',
+      '正在分析相似图片（{count} 张）': 'Analyzing similar images ({count})',
+      '正在分析相似图片': 'Analyzing similar images',
+      '请先打开包含图片的文件夹。': 'Open a folder containing images first.',
+      '相似图片分组完成：共 {count} 组。': 'Similar-image grouping finished: {count} groups.',
+      '已取消相似图片分组。': 'Similar-image grouping cancelled.',
+      '相似图片分组失败': 'Similar-image grouping failed',
+      '分组已结束，但当前文件夹已改变。': 'Grouping finished, but the current folder has changed.',
+      '有 {count} 张图片读取失败，已各自单独分组。': '{count} images could not be read and were placed in their own groups.',
+      '正在读取并计算图片指纹…': 'Reading images and calculating fingerprints…',
+      '取消分类': 'Cancel grouping',
+      '后台运行': 'Run in background',
+      '正在准备…': 'Preparing…',
+      '{done} / {total} · {percent}%': '{done} / {total} · {percent}%',
+      '将对当前文件夹的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。': 'All {total} images in the current folder will be read again to calculate dHash/aHash fingerprints. If "Load all thumbnails after opening" is off, some images are no longer kept in memory and must be read again, which can take longer. Comparison runs on background threads; please wait.',
+      '完成后会按组显示横线与分组复选框，并重新加载已选中的图片。': 'When finished, groups will be separated by rules with group checkboxes, and selected images will be reloaded.',
     }
     const ZH = Object.fromEntries(Object.keys(EN).map((key) => [key, key]))
     let clientCtx = null
@@ -386,6 +408,120 @@ window.__ModuleLoader__.load({
       return direction * notches * largeStep
     }
 
+    const GROUP_HEADER_HEIGHT = 34
+    const GROUP_GAP = 12
+
+    // 无分组时等同于原来的扁平网格；有分组时每组前加一条组头，后续图片从下一行开始。
+    // 用于多列缩放锚定的 placeholder 会在每个组开头都预留同样的空槽位。
+    function buildGridLayout(index, viewportW, images, groups, placeholder = 0, singleOffset = null) {
+      const count = images.length
+      const base = tileMetrics(index, viewportW, count, 0, singleOffset)
+      const grouped = Array.isArray(groups) && groups.length > 0 && count > 0
+      const byName = new Map()
+      for (let i = 0; i < count; i += 1) byName.set(images[i].name, i)
+      const normalized = []
+      if (grouped) {
+        const seen = new Set()
+        for (const group of groups) {
+          if (!Array.isArray(group)) continue
+          const indexes = []
+          for (const name of group) {
+            const imageIndex = byName.get(name)
+            if (imageIndex === undefined || seen.has(imageIndex)) continue
+            seen.add(imageIndex)
+            indexes.push(imageIndex)
+          }
+          if (indexes.length > 0) normalized.push(indexes)
+        }
+        for (let i = 0; i < count; i += 1) if (!seen.has(i)) normalized.push([i])
+      } else if (count > 0) {
+        normalized.push(images.map((_, i) => i))
+      }
+      const sections = []
+      const positions = new Array(count).fill(null)
+      let cursor = 0
+      normalized.forEach((indexes, sectionIndex) => {
+        const headerTop = grouped ? cursor : null
+        if (grouped) cursor += GROUP_HEADER_HEIGHT
+        const tileTop = cursor
+        const rows = indexes.length > 0 ? Math.ceil((placeholder + indexes.length) / base.cols) : 0
+        const section = { indexes, headerTop, tileTop, rows, height: (grouped ? GROUP_HEADER_HEIGHT : 0) + rows * base.tile }
+        sections.push(section)
+        for (let localIndex = 0; localIndex < indexes.length; localIndex += 1) {
+          const slot = placeholder + localIndex
+          const row = Math.floor(slot / base.cols)
+          const col = slot % base.cols
+          positions[indexes[localIndex]] = {
+            sectionIndex, localIndex, row, col, slot,
+            top: tileTop + row * base.tile, left: base.offsetX + col * base.tile,
+          }
+        }
+        cursor = tileTop + rows * base.tile
+        if (grouped) cursor += GROUP_GAP
+      })
+      return {
+        cols: base.cols, tile: base.tile, offsetX: base.offsetX, contentWidth: base.contentWidth, z: base.z,
+        contentHeight: Math.max(0, cursor - (grouped && normalized.length > 0 ? GROUP_GAP : 0)),
+        sections, positions, grouped, placeholder,
+      }
+    }
+
+    function layoutHitTest(layout, contentX, contentY) {
+      const col = Math.floor((contentX - layout.offsetX) / layout.tile)
+      if (col < 0 || col >= layout.cols) return null
+      for (let sectionIndex = 0; sectionIndex < layout.sections.length; sectionIndex += 1) {
+        const section = layout.sections[sectionIndex]
+        if (!section.rows) continue
+        const relativeY = contentY - section.tileTop
+        if (relativeY < 0 || relativeY >= section.rows * layout.tile) continue
+        const row = Math.floor(relativeY / layout.tile)
+        const localIndex = row * layout.cols + col - layout.placeholder
+        if (localIndex < 0 || localIndex >= section.indexes.length) return null
+        return { index: section.indexes[localIndex], sectionIndex, section, row, col, localIndex }
+      }
+      return null
+    }
+
+    function collectVisibleTiles(layout, scrollTop, viewportH, overscan) {
+      const result = []
+      const top = scrollTop - overscan
+      const bottom = scrollTop + viewportH + overscan
+      for (let sectionIndex = 0; sectionIndex < layout.sections.length; sectionIndex += 1) {
+        const section = layout.sections[sectionIndex]
+        if (!section.rows) continue
+        const sectionTop = section.tileTop
+        const sectionBottom = sectionTop + section.rows * layout.tile
+        if (sectionBottom <= top || sectionTop >= bottom) continue
+        const rowStart = Math.max(0, Math.floor((top - sectionTop) / layout.tile))
+        const rowEnd = Math.min(section.rows, Math.ceil((bottom - sectionTop) / layout.tile))
+        for (let row = rowStart; row < rowEnd; row += 1) {
+          for (let col = 0; col < layout.cols; col += 1) {
+            const localIndex = row * layout.cols + col - layout.placeholder
+            if (localIndex < 0 || localIndex >= section.indexes.length) continue
+            result.push({
+              index: section.indexes[localIndex], sectionIndex, row, col,
+              left: layout.offsetX + col * layout.tile, top: sectionTop + row * layout.tile,
+            })
+          }
+        }
+      }
+      return result
+    }
+
+    function collectVisibleHeaders(layout, scrollTop, viewportH, overscan) {
+      const result = []
+      if (!layout.grouped) return result
+      const top = scrollTop - overscan
+      const bottom = scrollTop + viewportH + overscan
+      for (let sectionIndex = 0; sectionIndex < layout.sections.length; sectionIndex += 1) {
+        const section = layout.sections[sectionIndex]
+        if (section.headerTop === null) continue
+        if (section.headerTop + GROUP_HEADER_HEIGHT <= top || section.headerTop >= bottom) continue
+        result.push({ section, sectionIndex, top: section.headerTop })
+      }
+      return result
+    }
+
     function parseStrictInt(value) {
       const text = String(value ?? '').trim()
       if (!/^\d+$/.test(text)) return NaN
@@ -413,6 +549,7 @@ window.__ModuleLoader__.load({
       move: ['M3 7h7l2-2h5a2 2 0 0 1 2 2v3H3z', 'M3 10h18v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', 'M12 11v5m-2-2 2 2 2-2'],
       trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5m4-5v5'],
       stitch: ['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
+      group: ['M3 6h7v5H3zM14 6h7v5h-7zM3 14h7v5H3zM14 14h7v5h-7z', 'M10 8.5h4M10 16.5h4'],
       export: ['M4 5h16v14H4z', 'M4 15l5-4 4 3 3-2 4 3', 'M9 9.5h.01'],
       refresh: ['M20 11a8 8 0 1 0-2.3 5.7', 'M20 4v7h-7'],
       warning: ['M12 3 2.5 20h19z', 'M12 9v5', 'M12 17.2h.01'],
@@ -520,6 +657,14 @@ window.__ModuleLoader__.load({
 .pc-grid-wrap { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .pc-grid { position: absolute; inset: 0; overflow: auto; padding: 4px 0 28px 0; overscroll-behavior: contain; scrollbar-width: thin; }
 .pc-grid-inner { position: relative; margin: 0 auto; }
+.pc-group-header { position: absolute; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; pointer-events: none; }
+.pc-group-check { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); white-space: nowrap; cursor: pointer; pointer-events: auto; }
+.pc-group-check input { width: 15px; height: 15px; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.pc-group-name { font-size: 11px; line-height: 1.2; }
+.pc-group-rule { flex: 1 1 auto; min-width: 24px; height: 1px; background: var(--dsw-alias-border-l2); }
+.pc-group-progress { display: flex; flex-direction: column; gap: 10px; }
+.pc-group-progress .pc-progress { width: 100%; height: 8px; min-width: 0; }
+.pc-group-progress-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 .pc-tile { position: absolute; padding: 4px; border: 0; background: transparent; border-radius: 12px; cursor: pointer; text-align: left; }
 .pc-tile-inner { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--dsw-alias-border-l1); border-radius: 9px; background: var(--dsw-alias-bg-layer-2); transition: border-color .15s, box-shadow .15s; }
 .pc-tile:hover .pc-tile-inner { border-color: var(--dsw-alias-brand-primary); }
@@ -724,6 +869,26 @@ window.__ModuleLoader__.load({
         this.desired.clear()
         this.order = []
         this.queue = []
+        this._emit()
+      }
+
+      invalidateNames(names) {
+        const wanted = names instanceof Set ? names : new Set(names || [])
+        if (wanted.size === 0) return
+        for (const [key, slot] of [...this.active]) {
+          const task = this.desired.get(key)
+          if (!task || !wanted.has(task.name)) continue
+          try { slot.controller.abort() } catch { /* ignore */ }
+          this.active.delete(key)
+        }
+        for (const [key, entry] of [...this.entries]) {
+          if (!wanted.has(entry.name)) continue
+          if (entry.url) {
+            try { URL.revokeObjectURL(entry.url) } catch { /* ignore */ }
+          }
+          this.entries.delete(key)
+        }
+        this.schedule()
         this._emit()
       }
 
@@ -1828,6 +1993,32 @@ window.__ModuleLoader__.load({
         error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null))
     }
 
+    function GroupingProgressDialog({ job, onClose, onCancel }) {
+      const total = Math.max(0, Number(job.total) || 0)
+      const done = Math.max(0, Math.min(total || Number(job.progress) || 0, Number(job.progress) || 0))
+      const percent = total > 0 ? Math.round(clamp(done / total, 0, 1) * 100) : null
+      const cancelling = job.cancelling === true
+      const message = cancelling ? tr('正在取消…') : (job.message || tr('正在读取并计算图片指纹…'))
+      return h(Modal, {
+        title: tr('正在分析相似图片'), onClose, width: 580,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', disabled: cancelling, onClick: onCancel }, cancelling ? tr('正在取消…') : tr('取消分类')),
+          h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('后台运行'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-cover-warning' }, icon('info', 16), h('span', null,
+          tr('将对当前文件夹的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。', { total: total || job.total || 0 }))),
+        h('div', { className: 'pc-group-progress' },
+          h('div', {
+            className: 'pc-progress' + (total > 0 ? '' : ' indeterminate'), role: 'progressbar',
+            'aria-valuemin': 0, 'aria-valuemax': total || 100, 'aria-valuenow': total > 0 ? done : undefined,
+          }, h('span', { style: { width: total > 0 ? percent + '%' : '35%' } })),
+          h('div', { className: 'pc-group-progress-meta' },
+            h('span', null, message),
+            h('span', null, total > 0 ? tr('{done} / {total} · {percent}%', { done, total, percent }) : tr('正在准备…')))),
+        h('div', { className: 'pc-hint' }, tr('完成后会按组显示横线与分组复选框，并重新加载已选中的图片。'))))
+    }
+
     function OutcomeModal({ outcome, onClose, onOpenFolder, onReveal }) {
       const result = outcome.result
       const error = outcome.error
@@ -1916,6 +2107,9 @@ window.__ModuleLoader__.load({
       const [images, setImages] = useState([])
       const imagesRef = useRef(images)
       imagesRef.current = images
+      const [similarGroups, setSimilarGroups] = useState([])
+      const similarGroupsRef = useRef([])
+      similarGroupsRef.current = similarGroups
       const [counts, setCounts] = useState({ common: 0, raw: 0 })
       const [loadingFolder, setLoadingFolder] = useState(false)
       const [loadError, setLoadError] = useState('')
@@ -1943,6 +2137,10 @@ window.__ModuleLoader__.load({
       const [modal, setModal] = useState(null)
       const modalRef = useRef(null)
       modalRef.current = modal
+      const [groupingOpen, setGroupingOpen] = useState(false)
+      const groupingOpenRef = useRef(false)
+      groupingOpenRef.current = groupingOpen
+      const pendingGroupFocusRef = useRef(null)
       const [toast, setToast] = useState(null)
       const gridRef = useRef(null)
       const innerRef = useRef(null)
@@ -2003,6 +2201,10 @@ window.__ModuleLoader__.load({
         try {
           const data = await api('/list', { body: { folder: text } })
           loader.clear()
+          setSimilarGroups([])
+          similarGroupsRef.current = []
+          pendingGroupFocusRef.current = null
+          setGroupingOpen(false)
           placeholderRef.current = 0
           setPlaceholder(0)
           setSingleOffsetX(null)
@@ -2056,6 +2258,10 @@ window.__ModuleLoader__.load({
         try {
           const data = await api('/list', { body: { folder: current } })
           loader.clear()
+          setSimilarGroups([])
+          similarGroupsRef.current = []
+          pendingGroupFocusRef.current = null
+          setGroupingOpen(false)
           placeholderRef.current = 0
           setPlaceholder(0)
           setSingleOffsetX(null)
@@ -2189,6 +2395,80 @@ window.__ModuleLoader__.load({
         } catch (error) { notify(error.message || String(error), 'error') }
       }, [notify])
 
+      const toggleGroupSelection = useCallback((names) => {
+        const list = Array.isArray(names) ? names : []
+        if (list.length === 0) return
+        const next = new Set(selectedRef.current)
+        const allSelected = list.every((name) => next.has(name))
+        if (allSelected) for (const name of list) next.delete(name)
+        else for (const name of list) next.add(name)
+        queryOverrideRef.current = null
+        selectedRef.current = next
+        setSelected(next)
+        if (allSelected) {
+          setLastClicked(null)
+          lastClickedRef.current = null
+        } else {
+          const last = list[list.length - 1]
+          setLastClicked(last)
+          lastClickedRef.current = last
+        }
+      }, [])
+
+      const applyGroupingResult = useCallback((result) => {
+        const current = imagesRef.current
+        if (!current.length) return
+        const byName = new Map(current.map((item) => [item.name, item]))
+        const seen = new Set()
+        const groups = []
+        for (const rawGroup of (Array.isArray(result.groups) ? result.groups : [])) {
+          if (!Array.isArray(rawGroup)) continue
+          const names = []
+          for (const name of rawGroup) {
+            if (typeof name !== 'string' || !byName.has(name) || seen.has(name)) continue
+            seen.add(name)
+            names.push(name)
+          }
+          if (names.length > 0) groups.push(names)
+        }
+        for (const item of current) {
+          if (seen.has(item.name)) continue
+          seen.add(item.name)
+          groups.push([item.name])
+        }
+        const ordered = groups.flatMap((names) => names.map((name) => byName.get(name))).filter(Boolean)
+        if (ordered.length !== current.length) return
+        const selectedNames = selectedRef.current
+        const firstSelected = ordered.find((item) => selectedNames.has(item.name))
+        setImages(ordered)
+        imagesRef.current = ordered
+        setSimilarGroups(groups)
+        similarGroupsRef.current = groups
+        pendingGroupFocusRef.current = firstSelected ? { name: firstSelected.name } : { top: 0 }
+        pendingZoomRef.current = null
+        placeholderRef.current = 0
+        setPlaceholder(0)
+        singleOffsetRef.current = null
+        setSingleOffsetX(null)
+        doubleClickBaseRef.current = null
+        setLastClicked(null)
+        lastClickedRef.current = null
+        loader.invalidateNames(selectedNames)
+        notify(tr('相似图片分组完成：共 {count} 组。', { count: groups.length }), 'info')
+      }, [loader, notify])
+
+      const startGrouping = useCallback(async () => {
+        if (imagesRef.current.length === 0) { notify(tr('请先打开包含图片的文件夹。'), 'info'); return }
+        if (jobRef.current || startingJobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        setGroupingOpen(true)
+        const ok = await startJob('grouping', { folder: folderRef.current, total: imagesRef.current.length })
+        if (!ok) setGroupingOpen(false)
+      }, [notify, startJob])
+
+      useEffect(() => {
+        if (job && job.type === 'grouping') setGroupingOpen(true)
+      }, [job && job.id])
+
       useEffect(() => {
         const current = job
         if (!current || current.status !== 'running') return undefined
@@ -2229,6 +2509,29 @@ window.__ModuleLoader__.load({
           setNameQuery('')
         }
         const finish = async () => {
+          if (current.type === 'grouping') {
+            jobRef.current = null
+            setJob(null)
+            setGroupingOpen(false)
+            if (current.status === 'cancelled') {
+              notify(tr('已取消相似图片分组。'), 'info')
+              return
+            }
+            if (current.status === 'error') {
+              setOutcome({ kind: current.type, error: current.error || tr('相似图片分组失败') })
+              return
+            }
+            const result = current.result || {}
+            if (result.folder && result.folder !== folderRef.current) {
+              notify(tr('分组已结束，但当前文件夹已改变。'), 'info')
+              return
+            }
+            applyGroupingResult(result)
+            if (Array.isArray(result.failed) && result.failed.length > 0) {
+              notify(tr('有 {count} 张图片读取失败，已各自单独分组。', { count: result.failed.length }), 'info')
+            }
+            return
+          }
           if (current.status === 'cancelled') {
             const result = current.result || null
             const succeeded = Number(result && (result.succeeded ?? result.count) || 0)
@@ -2258,7 +2561,7 @@ window.__ModuleLoader__.load({
           setOutcome({ kind: current.type, result })
         }
         void finish()
-      }, [job, notify, refreshFolder])
+      }, [job, notify, refreshFolder, applyGroupingResult])
 
       useEffect(() => {
         let stopped = false
@@ -2303,21 +2606,41 @@ window.__ModuleLoader__.load({
         const left = inner.offsetLeft
         const top = inner.offsetTop
         setInnerOffset((prev) => (prev.left === left && prev.top === top ? prev : { left, top }))
-      }, [images, zoomIndex, placeholder, viewport.w, viewport.h])
+      }, [images, zoomIndex, placeholder, viewport.w, viewport.h, similarGroups])
 
       useLayoutEffect(() => {
         const el = gridRef.current
         if (!el) return
-        const metrics = tileMetrics(zoomIndex, el.clientWidth, images.length, placeholder, singleOffsetX)
-        const maxTop = Math.max(0, metrics.contentHeight - el.clientHeight)
-        const maxLeft = Math.max(0, metrics.contentWidth - el.clientWidth)
+        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroups, placeholder, singleOffsetX)
+        const maxTop = Math.max(0, layout.contentHeight - el.clientHeight)
+        const maxLeft = Math.max(0, layout.contentWidth - el.clientWidth)
         const top = Math.min(el.scrollTop, maxTop)
         const left = Math.min(el.scrollLeft, maxLeft)
         if (el.scrollTop !== top) el.scrollTop = top
         if (el.scrollLeft !== left) el.scrollLeft = left
         scrollTopRef.current = top
         setViewport((prev) => (prev.scrollTop === top && prev.scrollLeft === left ? prev : { ...prev, scrollTop: top, scrollLeft: left }))
-      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h])
+      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups])
+
+      useLayoutEffect(() => {
+        const pending = pendingGroupFocusRef.current
+        if (!pending) return
+        const el = gridRef.current
+        if (!el) { pendingGroupFocusRef.current = null; return }
+        pendingGroupFocusRef.current = null
+        if (images.length === 0) return
+        let targetTop = 0
+        if (pending.name) {
+          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroups, placeholder, singleOffsetX)
+          const targetIndex = images.findIndex((item) => item.name === pending.name)
+          const position = targetIndex >= 0 ? layout.positions[targetIndex] : null
+          if (position) targetTop = Math.max(0, position.top - 8)
+          targetTop = Math.min(targetTop, Math.max(0, layout.contentHeight - el.clientHeight))
+        }
+        el.scrollTop = targetTop
+        scrollTopRef.current = el.scrollTop
+        setViewport((prev) => (prev.scrollTop === el.scrollTop ? prev : { ...prev, scrollTop: el.scrollTop }))
+      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups])
 
       const zoomToIndex = useCallback((targetIndex, anchor) => {
         const el = gridRef.current
@@ -2328,31 +2651,26 @@ window.__ModuleLoader__.load({
         const point = anchor ? { x: anchor.x - bounds.left, y: anchor.y - bounds.top } : { x: el.clientWidth / 2, y: el.clientHeight / 2 }
         const mouse = { x: clamp(point.x, 0, el.clientWidth), y: clamp(point.y, 0, el.clientHeight) }
         const oldPlaceholder = placeholderRef.current
-        const oldMetrics = tileMetrics(zoomIndex, el.clientWidth, images.length, oldPlaceholder, singleOffsetRef.current)
-        const oldTile = Math.max(1, oldMetrics.tile)
-        const oldOffsetX = oldMetrics.offsetX
+        const oldLayout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroupsRef.current, oldPlaceholder, singleOffsetRef.current)
+        const oldTile = Math.max(1, oldLayout.tile)
         const innerLeft = innerOffsetRef.current.left
         const innerTop = innerOffsetRef.current.top
         const newCols = zoomColumns(next)
         const newBase = tileMetrics(next, el.clientWidth, images.length, 0)
         const newTile = Math.max(1, newBase.tile)
-        const contentX = el.scrollLeft + mouse.x - innerLeft - oldOffsetX
+        const contentX = el.scrollLeft + mouse.x - innerLeft
         const contentY = el.scrollTop + mouse.y - innerTop
-        const oldCol = Math.floor(contentX / oldTile)
-        const oldRow = Math.floor(contentY / oldTile)
-        const anchorPos = oldRow * oldMetrics.cols + oldCol
-        const anchorIndex = oldCol >= 0 && oldCol < oldMetrics.cols && anchorPos >= oldPlaceholder && anchorPos < oldPlaceholder + images.length
-          ? anchorPos - oldPlaceholder : -1
+        const hit = layoutHitTest(oldLayout, contentX, contentY)
         let newPlaceholder = 0
         let targetTop = 0
         let targetLeft = 0
         let nextSingleOffset = null
-        if (anchorIndex >= 0) {
-          const offsetRatio = clamp((contentY - oldRow * oldTile) / oldTile, 0, 1)
+        if (hit) {
+          const offsetRatio = clamp((contentY - hit.section.tileTop - hit.row * oldTile) / oldTile, 0, 1)
           if (newCols === 1) {
             // 单列：把锚点图片所在行对齐到鼠标纵坐标；水平方向保持鼠标在图片内的相对位置。
             newPlaceholder = 0
-            const oldRelativeX = clamp(contentX - oldCol * oldTile, 0, oldTile)
+            const oldRelativeX = clamp(contentX - oldLayout.offsetX - hit.col * oldTile, 0, oldTile)
             const scaledRelativeX = oldRelativeX * (newTile / oldTile)
             if (newTile <= el.clientWidth) {
               nextSingleOffset = clamp(mouse.x - innerLeft - scaledRelativeX, 0, el.clientWidth - newTile)
@@ -2361,27 +2679,25 @@ window.__ModuleLoader__.load({
               nextSingleOffset = 0
               targetLeft = innerLeft + scaledRelativeX - mouse.x
             }
-            targetTop = innerTop + anchorIndex * newTile + offsetRatio * newTile - mouse.y
           } else {
             // 多列：在图片列表最前端补 0..newCols-1 个空占位格，把锚点图片推到鼠标所在列。
             const desiredCol = clamp(Math.floor((mouse.x - innerLeft) / newTile), 0, newCols - 1)
-            newPlaceholder = ((desiredCol - anchorIndex) % newCols + newCols) % newCols
-            const newRow = Math.floor((anchorIndex + newPlaceholder) / newCols)
-            targetTop = innerTop + newRow * newTile + offsetRatio * newTile - mouse.y
+            newPlaceholder = ((desiredCol - hit.localIndex) % newCols + newCols) % newCols
             targetLeft = 0
             nextSingleOffset = null
           }
-          if (el.scrollTop === 0 && targetTop < 0) {
-            newPlaceholder = 0
-            targetTop = 0
-          }
+          const newLayout = buildGridLayout(next, el.clientWidth, images, similarGroupsRef.current, newPlaceholder, nextSingleOffset)
+          const position = newLayout.positions[hit.index]
+          targetTop = position ? innerTop + position.top + offsetRatio * newTile - mouse.y : 0
+          if (el.scrollTop === 0 && targetTop < 0) targetTop = 0
         } else {
-          // 鼠标落在占位格/图片外：让当前第一个可见图片缩放后仍位于首行。
-          const firstRow = Math.floor(Math.max(0, el.scrollTop - innerTop) / oldTile)
-          const firstIndex = clamp(firstRow * oldMetrics.cols - oldPlaceholder, 0, images.length - 1)
+          // 鼠标落在组头、占位格或图片外时，按滚动比例留在附近位置。
+          const oldMax = Math.max(0, oldLayout.contentHeight - el.clientHeight)
+          const ratio = oldMax > 0 ? clamp(el.scrollTop / oldMax, 0, 1) : 0
+          const newLayout = buildGridLayout(next, el.clientWidth, images, similarGroupsRef.current, 0, null)
           newPlaceholder = 0
-          targetTop = innerTop + Math.floor(firstIndex / newCols) * newTile
           nextSingleOffset = null
+          targetTop = ratio * Math.max(0, newLayout.contentHeight - el.clientHeight)
         }
         pendingZoomRef.current = { placeholder: newPlaceholder, scrollTop: targetTop, scrollLeft: targetLeft, singleOffset: nextSingleOffset }
         if (newCols !== 1) doubleClickBaseRef.current = null
@@ -2392,7 +2708,7 @@ window.__ModuleLoader__.load({
         setZoomIndex(next)
         updatePrefs({ zoomIndex: next })
         return true
-      }, [images.length, updatePrefs, zoomIndex])
+      }, [images, similarGroups, updatePrefs, zoomIndex])
 
       const zoomAt = useCallback((delta, anchor) => {
         zoomToIndex(clamp(zoomIndex + delta, 0, ZOOM_LEVELS.length - 1), anchor)
@@ -2419,14 +2735,14 @@ window.__ModuleLoader__.load({
         if (!el) { pendingZoomRef.current = null; return }
         pendingZoomRef.current = null
         if (images.length === 0) return
-        const metrics = tileMetrics(zoomIndex, el.clientWidth, images.length, pending.placeholder, pending.singleOffset)
-        const maxTop = Math.max(0, metrics.contentHeight - el.clientHeight)
-        const maxLeft = Math.max(0, metrics.contentWidth - el.clientWidth)
+        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroups, pending.placeholder, pending.singleOffset)
+        const maxTop = Math.max(0, layout.contentHeight - el.clientHeight)
+        const maxLeft = Math.max(0, layout.contentWidth - el.clientWidth)
         el.scrollTop = clamp(pending.scrollTop, 0, maxTop)
         el.scrollLeft = clamp(pending.scrollLeft, 0, maxLeft)
         scrollTopRef.current = el.scrollTop
         setViewport((prev) => ({ ...prev, scrollTop: el.scrollTop, scrollLeft: el.scrollLeft }))
-      }, [zoomIndex, placeholder, singleOffsetX])
+      }, [zoomIndex, placeholder, singleOffsetX, images, similarGroups])
 
       useEffect(() => {
         const el = gridRef.current
@@ -2444,17 +2760,17 @@ window.__ModuleLoader__.load({
             setPlaceholder(0)
             return
           }
-          const metrics = tileMetrics(zoomIndex, el.clientWidth, images.length, placeholderRef.current, singleOffsetRef.current)
-          const amount = wheelScrollDelta(el.clientHeight, metrics.tile, event.deltaY, event.deltaMode)
+          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroupsRef.current, placeholderRef.current, singleOffsetRef.current)
+          const amount = wheelScrollDelta(el.clientHeight, layout.tile, event.deltaY, event.deltaMode)
           if (!amount) return
           event.preventDefault()
-          el.scrollTop = clamp(el.scrollTop + amount, 0, Math.max(0, metrics.contentHeight - el.clientHeight))
+          el.scrollTop = clamp(el.scrollTop + amount, 0, Math.max(0, layout.contentHeight - el.clientHeight))
           scrollTopRef.current = el.scrollTop
           setViewport((prev) => (prev.scrollTop === el.scrollTop ? prev : { ...prev, scrollTop: el.scrollTop }))
         }
         el.addEventListener('wheel', onWheel, { passive: false })
         return () => el.removeEventListener('wheel', onWheel)
-      }, [zoomAt, zoomIndex, images.length])
+      }, [zoomAt, zoomIndex, images.length, similarGroups])
 
       const openTarget = useCallback((operation) => {
         const files = requireSelection()
@@ -2493,7 +2809,7 @@ window.__ModuleLoader__.load({
       }, [notify, requireSelection, startJob])
 
       const handleKeyDown = (event) => {
-        if (modalRef.current) return
+        if (modalRef.current || groupingOpenRef.current) return
         const target = event.target
         const tag = target && target.tagName ? target.tagName : ''
         const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)
@@ -2535,21 +2851,11 @@ window.__ModuleLoader__.load({
       }
 
       const rawUnavailable = status !== null && status.ok && !(status.python && status.python.rawpy)
+      const groupingDisabled = images.length === 0 || job !== null || loadingFolder
       const actionsDisabled = selected.size === 0 || job !== null || loadingFolder
-      const metrics = tileMetrics(zoomIndex, viewport.w, images.length, placeholder, singleOffsetX)
+      const metrics = buildGridLayout(zoomIndex, viewport.w, images, similarGroups, placeholder, singleOffsetX)
       const fullQualityMode = metrics.cols === 1
-      let visibleStartPos = 0
-      let visibleEndPos = 0
-      let visibleStart = 0
-      let visibleEnd = 0
-      if (images.length > 0 && viewport.w > 0 && viewport.h > 0) {
-        const startRow = Math.max(0, Math.floor(viewport.scrollTop / Math.max(1, metrics.tile)) - 2)
-        const endRow = Math.min(metrics.rows, Math.ceil((viewport.scrollTop + viewport.h) / Math.max(1, metrics.tile)) + 2)
-        visibleStartPos = startRow * metrics.cols
-        visibleEndPos = Math.min(metrics.rows * metrics.cols, endRow * metrics.cols)
-        visibleStart = Math.max(0, visibleStartPos - placeholder)
-        visibleEnd = Math.min(images.length, visibleEndPos - placeholder)
-      }
+      const layoutOverscan = Math.max(120, metrics.tile * 2)
       const loaderTaskFor = (index) => {
         const item = images[index]
         const kind = fullQualityMode ? 'image' : 'thumb'
@@ -2561,13 +2867,9 @@ window.__ModuleLoader__.load({
         }
       }
       const tiles = []
-      for (let position = visibleStartPos; position < visibleEndPos; position += 1) {
-        const index = position - placeholder
-        if (index < 0 || index >= images.length) continue
-        const row = Math.floor(position / metrics.cols)
-        const col = position % metrics.cols
-        const left = metrics.offsetX + col * metrics.tile
-        const top = row * metrics.tile
+      for (const visibleTile of collectVisibleTiles(metrics, viewport.scrollTop, viewport.h, layoutOverscan)) {
+        const { index, left, top } = visibleTile
+        if (!images[index]) continue
         const task = loaderTaskFor(index)
         const tileViewportLeft = innerOffset.left - viewport.scrollLeft + left
         const tileViewportTop = innerOffset.top - viewport.scrollTop + top
@@ -2584,30 +2886,55 @@ window.__ModuleLoader__.load({
           onDoubleClick: handleTileDoubleClick,
         }))
       }
+      const groupHeaders = []
+      for (const visibleHeader of collectVisibleHeaders(metrics, viewport.scrollTop, viewport.h, layoutOverscan)) {
+        const { section, sectionIndex } = visibleHeader
+        const names = section.indexes.map((index) => images[index].name).filter(Boolean)
+        const allSelected = names.length > 0 && names.every((name) => selected.has(name))
+        groupHeaders.push(h('div', {
+          key: 'group-header-' + sectionIndex, className: 'pc-group-header', style: {
+            top: section.headerTop + 'px', left: Math.max(0, viewport.scrollLeft - innerOffset.left) + 'px',
+            width: Math.max(120, viewport.w) + 'px', height: GROUP_HEADER_HEIGHT + 'px',
+          },
+        },
+        h('label', {
+          className: 'pc-group-check', title: tr(allSelected ? '取消选择这一组' : '选择这一组'),
+        },
+        h('input', {
+          type: 'checkbox', checked: allSelected, 'aria-label': tr('选择第 {index} 组的全部图片', { index: sectionIndex + 1 }),
+          onChange: () => toggleGroupSelection(names),
+        }),
+        h('span', { className: 'pc-group-name' }, tr('第 {index} 组 · {count} 张', { index: sectionIndex + 1, count: names.length }))),
+        h('span', { className: 'pc-group-rule', 'aria-hidden': 'true' })))
+      }
+      const gridChildren = [...groupHeaders, ...tiles]
       useEffect(() => {
         if (!folder || images.length === 0) {
           loader.setDesired([], 0)
           return
         }
+        const layout = buildGridLayout(zoomIndex, viewport.w, images, similarGroups, placeholder, singleOffsetX)
+        const visible = collectVisibleTiles(layout, viewport.scrollTop, viewport.h, Math.max(120, layout.tile * 2))
         const order = []
-        for (let index = visibleStart; index < visibleEnd; index += 1) order.push(index)
+        const queued = new Set()
+        for (const tile of visible) {
+          if (queued.has(tile.index)) continue
+          queued.add(tile.index)
+          order.push(tile.index)
+        }
         if (!fullQualityMode && prefs.loadAllThumbnails) {
           for (let index = 0; index < images.length; index += 1) {
-            if (index < visibleStart || index >= visibleEnd) order.push(index)
+            if (!queued.has(index)) { queued.add(index); order.push(index) }
           }
         }
         const tasks = order.map((index) => loaderTaskFor(index))
-        const centerRow = Math.floor((viewport.scrollTop + viewport.h / 2 - innerOffset.top) / Math.max(1, metrics.tile))
-        const centerCol = clamp(
-          Math.floor((viewport.scrollLeft + viewport.w / 2 - innerOffset.left - metrics.offsetX) / Math.max(1, metrics.tile)),
-          0, Math.max(0, metrics.cols - 1),
+        const centerHit = layoutHitTest(
+          layout, viewport.scrollLeft + viewport.w / 2 - innerOffset.left,
+          viewport.scrollTop + viewport.h / 2 - innerOffset.top,
         )
-        const focusIndex = clamp(
-          centerRow * metrics.cols + centerCol - placeholder,
-          0, Math.max(0, images.length - 1),
-        )
+        const focusIndex = centerHit ? centerHit.index : (visible.length > 0 ? visible[Math.floor(visible.length / 2)].index : 0)
         loader.setDesired(tasks, focusIndex)
-      }, [loader, folder, images, zoomIndex, placeholder, viewport.w, viewport.h, viewport.scrollTop, prefs.previewEdge, prefs.loadAllThumbnails])
+      }, [loader, folder, images, similarGroups, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, viewport.scrollTop, viewport.scrollLeft, prefs.previewEdge, prefs.loadAllThumbnails])
       const loadSummary = loader.summary()
       const loadingDone = loadSummary.ready + loadSummary.error
       const isLoadingImages = loadSummary.active > 0 || loadSummary.queued > 0
@@ -2624,6 +2951,7 @@ window.__ModuleLoader__.load({
         else if (job.type === 'stitch') jobText = tr('正在拼接 {count} 张缩略图', { count })
         else if (job.type === 'batch-export') jobText = tr('正在导出 {count} 张图片', { count })
         else if (job.type === 'single-export') jobText = tr('正在导出单张图片')
+        else if (job.type === 'grouping') jobText = tr('正在分析相似图片（{count} 张）', { count })
         else jobText = tr('正在处理…')
       }
       return h('div', {
@@ -2677,7 +3005,8 @@ window.__ModuleLoader__.load({
             h('button', { type: 'submit', className: 'pc-btn', title: tr('按文件名匹配 (Enter)'), 'aria-keyshortcuts': 'Enter' }, icon('search', 15), tr('匹配'), h('kbd', { className: 'pc-key' }, 'Enter'))),
           h('div', { className: 'pc-group' },
             h('button', { type: 'button', className: 'pc-btn small', title: tr('全选 (Ctrl+A)'), 'aria-keyshortcuts': 'Control+A', disabled: images.length === 0, onClick: selectAll }, tr('全选'), h('kbd', { className: 'pc-key' }, 'Ctrl+A')),
-            h('button', { type: 'button', className: 'pc-btn small', title: tr('全不选 (Esc)'), 'aria-keyshortcuts': 'Escape', disabled: selected.size === 0, onClick: clearSelection }, tr('全不选'), h('kbd', { className: 'pc-key' }, 'Esc'))),
+            h('button', { type: 'button', className: 'pc-btn small', title: tr('全不选 (Esc)'), 'aria-keyshortcuts': 'Escape', disabled: selected.size === 0, onClick: clearSelection }, tr('全不选'), h('kbd', { className: 'pc-key' }, 'Esc')),
+            h('button', { type: 'button', className: 'pc-btn small', title: tr('按 dHash/aHash 指纹将相似图片分组（会重新读取全部图片，可能较慢）'), disabled: groupingDisabled, onClick: () => { void startGrouping() } }, icon('group', 14), tr('相似分组'))),
           h('span', { className: 'pc-count', 'aria-live': 'polite' },
             selected.size > 0
               ? h('strong', null, tr('已选 {count} / {total} 张', { count: selected.size, total: images.length }))
@@ -2705,7 +3034,7 @@ window.__ModuleLoader__.load({
         h('button', { type: 'button', className: 'pc-btn small', title: tr('取消当前任务'), disabled: job.cancelling === true, onClick: cancelJob }, job.cancelling ? tr('正在取消…') : tr('取消任务'))) : null,
       h('div', { className: 'pc-grid-wrap' },
         h('div', { className: 'pc-grid', ref: gridRef, onScroll: onGridScroll, 'aria-label': tr('选片助手') },
-          images.length > 0 && viewport.w > 0 ? h('div', { className: 'pc-grid-inner', ref: innerRef, style: { width: metrics.contentWidth + 'px', height: metrics.contentHeight + 'px' } }, ...tiles) : null,
+          images.length > 0 && viewport.w > 0 ? h('div', { className: 'pc-grid-inner', ref: innerRef, style: { width: metrics.contentWidth + 'px', height: metrics.contentHeight + 'px' } }, ...gridChildren) : null,
           !folder && !loadingFolder ? h('div', { className: 'pc-empty' },
             h('div', { className: 'pc-empty-mark' }, h(BrandMark, { size: 30 })),
             h('div', { className: 'pc-empty-title' }, tr('还没有打开图片文件夹')),
@@ -2766,6 +3095,11 @@ window.__ModuleLoader__.load({
           return ok
         },
       }) : null,
+      job && job.type === 'grouping' && groupingOpen ? h(GroupingProgressDialog, {
+        job,
+        onClose: () => setGroupingOpen(false),
+        onCancel: () => { void cancelJob() },
+      }) : null,
       outcome ? h(OutcomeModal, {
         outcome, onClose: () => setOutcome(null),
         onOpenFolder: (target) => { void openFolder(target, { resetView: true }) },
@@ -2806,7 +3140,7 @@ window.__ModuleLoader__.load({
         TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, OutcomeModal,
       },
       __loader: { ImageLoadController },
-      __helpers: { wheelScrollDelta, tileMetrics, formatPercent },
+      __helpers: { wheelScrollDelta, tileMetrics, formatPercent, buildGridLayout, layoutHitTest, collectVisibleTiles, collectVisibleHeaders },
     }
 
   }

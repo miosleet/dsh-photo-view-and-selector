@@ -254,6 +254,38 @@ class ViewAndSelectorHelperTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("error", proc.stdout.decode("utf-8"))
 
+    def test_group_fingerprints_union_find_and_invalid_items(self):
+        folder = self.root / "grouping"
+        folder.mkdir()
+        base = Image.new("RGB", (320, 240))
+        draw = ImageDraw.Draw(base)
+        for x in range(320):
+            draw.line((x, 0, x, 240), fill=(20 + x % 100, 60 + (x // 2) % 120, 180 - x // 4))
+        draw.ellipse((80, 50, 240, 210), outline=(250, 240, 50), width=12)
+        draw.rectangle((20, 20, 90, 90), fill=(220, 40, 70))
+        original = folder / "original.png"
+        base.save(original)
+        similar = folder / "similar.jpg"
+        base.resize((160, 120), Image.Resampling.LANCZOS).save(similar, quality=78)
+        other = folder / "other.png"
+        different = Image.new("RGB", (320, 240), (20, 25, 30))
+        ImageDraw.Draw(different).line((20, 220, 300, 20), fill=(250, 250, 250), width=18)
+        different.save(other)
+        missing = folder / "missing.png"
+
+        items = [{"path": str(path), "name": path.name} for path in (original, similar, other, missing)]
+        data, events = run_helper("group", {"items": items, "workers": 2})
+        self.assertEqual(data["total"], 4)
+        self.assertEqual(data["count"], len(data["groups"]))
+        flattened = [name for group in data["groups"] for name in group]
+        self.assertCountEqual(flattened, ["original.png", "similar.jpg", "other.png", "missing.png"])
+        by_name = {name: index for index, group in enumerate(data["groups"]) for name in group}
+        self.assertEqual(by_name["original.png"], by_name["similar.jpg"])
+        self.assertNotEqual(by_name["original.png"], by_name["other.png"])
+        self.assertIn("missing.png", flattened)
+        self.assertTrue(any(item["name"] == "missing.png" for item in data["failed"]))
+        self.assertTrue(any(event.get("type") == "progress" for event in events))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

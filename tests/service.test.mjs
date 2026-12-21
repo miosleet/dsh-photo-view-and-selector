@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, copyFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { ViewAndSelectorService, API_PREFIX, MUTATION_HEADER } from '../lib/service.js'
@@ -220,4 +220,26 @@ test('HTTP API enforces same-origin mutation guard and serves jobs', async () =>
     await new Promise((resolve) => server.close(resolve))
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('grouping job hashes real images in Python and returns groups plus per-file failures', async () => {
+  const { root, folder } = await fixture()
+  try {
+    const icon = path.resolve('icon.jpg')
+    await copyFile(icon, path.join(folder, 'icon.jpg'))
+    await copyFile(icon, path.join(folder, 'icon-copy.jpg'))
+    const service = new ViewAndSelectorService()
+    const job = service.startGroupingJob({ folder, total: 4 })
+    const finished = await service.waitForJob(job.id)
+    assert.equal(finished.status, 'done')
+    assert.equal(finished.result.kind, 'grouping')
+    assert.equal(finished.result.total, 4)
+    assert.equal(finished.result.count, finished.result.groups.length)
+    const flattened = finished.result.groups.flat()
+    assert.equal(flattened.length, 4)
+    const groupOf = (name) => finished.result.groups.findIndex((group) => group.includes(name))
+    assert.equal(groupOf('icon.jpg'), groupOf('icon-copy.jpg'))
+    assert.notEqual(groupOf('icon.jpg'), groupOf('a.png'))
+    assert.deepEqual(finished.result.failed.map((item) => item.name).sort(), ['B.JPG', 'a.png'])
+  } finally { await rm(root, { recursive: true, force: true }) }
 })
