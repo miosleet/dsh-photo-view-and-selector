@@ -294,7 +294,7 @@ window.__ModuleLoader__.load({
       '相似图片分组': 'Group similar images',
       '关闭分组': 'Close groups',
       '打开相似图片分组对话框，可使用上次分组或重新分组': 'Open the similar-image grouping dialog to use the last grouping or regroup',
-      '关闭当前分组视图；分组记录仍保留在 similar_group_image.json 中': 'Close the current grouped view; the grouping record remains in similar_group_image.json',
+      '关闭当前分组视图；分组记录仍保留在 dsh-photo-view-and-selector-output.json 中': 'Close the current grouped view; the grouping record remains in dsh-photo-view-and-selector-output.json',
       '选择相似度档位': 'Choose a similarity tier',
       '严格': 'Strict',
       '标准': 'Standard',
@@ -334,7 +334,11 @@ window.__ModuleLoader__.load({
       '使用分组筛选以提升精准度': 'Use grouping to improve accuracy',
       '排除同名图片以降低开销': 'Exclude same-name images to reduce cost',
       '使用低清图片以降低开销': 'Use low-detail images to reduce cost',
-      '开始AI选图': 'Start AI selection',
+      '开始自动选图': 'Start auto selection',
+      '加载上次选图结果': 'Load last selection result',
+      '加载保存在输出文件中的上次自动选图结果': 'Load the last automatic selection result saved in the output file',
+      '没有可加载的上次选图结果。': 'There is no previous selection result to load.',
+      '已加载上次选图结果（{count} 张）。': 'Loaded the last selection result ({count} images).',
       '使用 DeepSeek Flash 对图片进行比较，并根据模型评分自动勾选最佳图片。': 'Compare images with DeepSeek Flash and automatically select the best-rated images.',
       '已有分组时按分组边界逐组提交，不会跨组凑满数量；单组超过上限时在本组内分批。': 'With groups, each group is submitted separately and never mixed to fill capacity; a group larger than the limit is split within that group.',
       '候选 {count} 张 · 共 {batches} 批。': '{count} candidates · {batches} batches.',
@@ -2482,7 +2486,7 @@ window.__ModuleLoader__.load({
         error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null))
     }
 
-    function AiSelectionDialog({ images, groups, selectedNames = [], defaultBatchSize = AI_DEFAULT_BATCH_SIZE, onClose, onStart }) {
+    function AiSelectionDialog({ images, groups, selectedNames = [], defaultBatchSize = AI_DEFAULT_BATCH_SIZE, savedAiCount = 0, onClose, onStart, onLoadSaved }) {
       const configuredBatchSize = Number.isInteger(defaultBatchSize) && defaultBatchSize >= 1 && defaultBatchSize <= AI_MAX_BATCH_SIZE
         ? defaultBatchSize : AI_DEFAULT_BATCH_SIZE
       const initialPlan = useMemo(() => aiSelectionPlan(images, groups, {
@@ -2525,8 +2529,13 @@ window.__ModuleLoader__.load({
         title: tr('自动选片'), onClose, width: 620,
         footer: h(React.Fragment, null,
           h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消')),
+          h('button', {
+            type: 'button', className: 'pc-btn', disabled: savedAiCount <= 0,
+            title: savedAiCount > 0 ? tr('加载保存在输出文件中的上次自动选图结果') : tr('没有可加载的上次选图结果。'),
+            onClick: onLoadSaved,
+          }, icon('refresh', 14), tr('加载上次选图结果')),
           h('button', { type: 'button', className: 'pc-btn primary', disabled: busy || Boolean(validation), onClick: start },
-            busy ? tr('正在准备…') : tr('开始AI选图'))),
+            busy ? tr('正在准备…') : tr('开始自动选图'))),
       },
       h('div', { className: 'pc-form' },
         h('div', { className: 'pc-hint' }, tr('使用 DeepSeek Flash 对图片进行比较，并根据模型评分自动勾选最佳图片。')),
@@ -2785,6 +2794,9 @@ window.__ModuleLoader__.load({
       const [similarGroups, setSimilarGroups] = useState([])
       const similarGroupsRef = useRef([])
       similarGroupsRef.current = similarGroups
+      const [aiSelectPhoto, setAiSelectPhoto] = useState([])
+      const aiSelectPhotoRef = useRef([])
+      aiSelectPhotoRef.current = aiSelectPhoto
       const [groupsVisible, setGroupsVisible] = useState(false)
       const groupsVisibleRef = useRef(false)
       groupsVisibleRef.current = groupsVisible
@@ -2906,6 +2918,9 @@ window.__ModuleLoader__.load({
           imagesRef.current = loaded.images
           setSimilarGroups(loaded.groups)
           similarGroupsRef.current = loaded.groups
+          const savedAiSelection = data.grouping && Array.isArray(data.grouping.AiSelectPhoto) ? data.grouping.AiSelectPhoto : []
+          setAiSelectPhoto(savedAiSelection)
+          aiSelectPhotoRef.current = savedAiSelection
           setGroupsVisible(loaded.groups.length > 0)
           groupsVisibleRef.current = loaded.groups.length > 0
           setCounts(data.counts || { common: 0, raw: 0 })
@@ -2972,6 +2987,9 @@ window.__ModuleLoader__.load({
           imagesRef.current = loaded.images
           setSimilarGroups(loaded.groups)
           similarGroupsRef.current = loaded.groups
+          const savedAiSelection = data.grouping && Array.isArray(data.grouping.AiSelectPhoto) ? data.grouping.AiSelectPhoto : []
+          setAiSelectPhoto(savedAiSelection)
+          aiSelectPhotoRef.current = savedAiSelection
           setGroupsVisible(loaded.groups.length > 0)
           groupsVisibleRef.current = loaded.groups.length > 0
           setCounts(data.counts || { common: 0, raw: 0 })
@@ -3034,6 +3052,43 @@ window.__ModuleLoader__.load({
         queryOverrideRef.current = ''
         setNameQuery('')
       }, [])
+      const applyAiSelection = useCallback((names) => {
+        const knownNames = new Set(imagesRef.current.map((item) => item.name))
+        const chosen = (Array.isArray(names) ? names : []).filter((name) => knownNames.has(name))
+        const next = new Set(chosen)
+        setSelected(next)
+        selectedRef.current = next
+        queryOverrideRef.current = null
+        const lastChosen = chosen.length > 0 ? chosen[chosen.length - 1] : null
+        setLastClicked(lastChosen)
+        lastClickedRef.current = lastChosen
+        setAiSelectPhoto(chosen)
+        aiSelectPhotoRef.current = chosen
+        setGroupAssignMode(false)
+        return chosen
+      }, [])
+      const loadLastAiSelection = useCallback(async () => {
+        if (!folderRef.current) return false
+        try {
+          const data = await api('/groups?folder=' + encodeURIComponent(folderRef.current))
+          const stored = Array.isArray(data.AiSelectPhoto) ? data.AiSelectPhoto : []
+          aiSelectPhotoRef.current = stored
+          setAiSelectPhoto(stored)
+          const knownNames = new Set(imagesRef.current.map((item) => item.name))
+          const saved = stored.filter((name) => knownNames.has(name))
+          if (saved.length === 0) {
+            notify(tr('没有可加载的上次选图结果。'), 'info')
+            return false
+          }
+          applyAiSelection(saved)
+          setModal(null)
+          notify(tr('已加载上次选图结果（{count} 张）。', { count: saved.length }), 'info')
+          return true
+        } catch (error) {
+          notify(error.message || String(error), 'error')
+          return false
+        }
+      }, [applyAiSelection, notify])
       const submitMatch = useCallback(async () => {
         if (!folderRef.current) { notify(tr('请先打开图片文件夹。'), 'info'); return }
         try {
@@ -3203,6 +3258,9 @@ window.__ModuleLoader__.load({
           const data = await api('/groups?folder=' + encodeURIComponent(folderRef.current))
           const base = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
           const loaded = commitGroups(data.groups || [], true)
+          const savedAiSelection = Array.isArray(data.AiSelectPhoto) ? data.AiSelectPhoto : []
+          setAiSelectPhoto(savedAiSelection)
+          aiSelectPhotoRef.current = savedAiSelection
           if (loaded.groups.length === 0) { notify(tr('没有可显示的分组。'), 'info'); return }
           setGroupAssignMode(false)
           pendingGroupFocusRef.current = { top: 0 }
@@ -3342,17 +3400,7 @@ window.__ModuleLoader__.load({
               notify(tr('自动选片已结束，但当前文件夹已改变。'), 'info')
               return
             }
-            const knownNames = new Set(imagesRef.current.map((item) => item.name))
-            const chosen = Array.isArray(result.selected)
-              ? result.selected.filter((name) => knownNames.has(name))
-              : []
-            const next = new Set(chosen)
-            setSelected(next)
-            selectedRef.current = next
-            queryOverrideRef.current = null
-            const lastChosen = chosen.length > 0 ? chosen[chosen.length - 1] : null
-            setLastClicked(lastChosen)
-            lastClickedRef.current = lastChosen
+            applyAiSelection(result.selected)
             setOutcome({ kind: current.type, result })
             return
           }
@@ -3385,7 +3433,7 @@ window.__ModuleLoader__.load({
           setOutcome({ kind: current.type, result })
         }
         void finish()
-      }, [job, notify, refreshFolder, applyGroupingResult])
+      }, [job, notify, refreshFolder, applyGroupingResult, applyAiSelection])
 
       useEffect(() => {
         let stopped = false
@@ -3700,7 +3748,7 @@ window.__ModuleLoader__.load({
       const groupingDisabled = images.length === 0 || job !== null || loadingFolder
       const groupingButtonLabel = groupedView ? tr('关闭分组') : tr('相似图片分组…')
       const groupingButtonTitle = groupedView
-        ? tr('关闭当前分组视图；分组记录仍保留在 similar_group_image.json 中')
+        ? tr('关闭当前分组视图；分组记录仍保留在 dsh-photo-view-and-selector-output.json 中')
         : tr('打开相似图片分组对话框，可使用上次分组或重新分组')
       const metrics = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX, placeholderSection)
       const fullQualityMode = metrics.cols === 1
@@ -3986,6 +4034,8 @@ window.__ModuleLoader__.load({
         groups: similarGroups,
         selectedNames: Array.from(selected),
         defaultBatchSize: prefs.aiBatchSize,
+        savedAiCount: aiSelectPhoto.length,
+        onLoadSaved: loadLastAiSelection,
         onClose: () => setModal(null),
         onStart: async (config) => {
           setAiProgressOpen(true)

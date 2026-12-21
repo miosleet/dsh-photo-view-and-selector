@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, copyFile } from
 import os from 'node:os'
 import path from 'node:path'
 import {
-  ViewAndSelectorService, API_PREFIX, MUTATION_HEADER, GROUP_FILE_NAME,
+  ViewAndSelectorService, API_PREFIX, MUTATION_HEADER, GROUP_FILE_NAME, LEGACY_GROUP_FILE_NAME, AI_SELECTION_KEY,
   buildAiSelectionPlan, parseAiRanking,
 } from '../lib/service.js'
 
@@ -228,6 +228,7 @@ test('HTTP API enforces same-origin mutation guard and serves jobs', async () =>
 test('grouping job hashes real images in Python and returns groups plus per-file failures', async () => {
   const { root, folder } = await fixture()
   try {
+    assert.equal(GROUP_FILE_NAME, 'dsh-photo-view-and-selector-output.json')
     const icon = path.resolve('icon.jpg')
     await copyFile(icon, path.join(folder, 'icon.jpg'))
     await copyFile(icon, path.join(folder, 'icon-copy.jpg'))
@@ -276,13 +277,15 @@ test('grouping file persists, reads with the folder, and regrouping can be limit
     assert.equal(saved.exists, true)
     assert.deepEqual(saved.groups, [['icon.jpg', 'icon-copy.jpg']])
     const file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))
-    assert.equal(file.version, 1)
+    assert.equal(file.version, 2)
     assert.deepEqual(file.groups, [['icon.jpg', 'icon-copy.jpg']])
+    assert.deepEqual(file[AI_SELECTION_KEY], [])
     assert.ok(file.updatedAt)
 
     const second = await service.listFolder(folder)
     assert.equal(second.grouping.exists, true)
     assert.deepEqual(second.grouping.groups, [['icon.jpg', 'icon-copy.jpg']])
+    assert.deepEqual(second.grouping.AiSelectPhoto, [])
     const listedNames = new Set(second.images.map((item) => item.name))
     const groupedNames = new Set(second.grouping.groups.flat())
     assert.deepEqual([...listedNames].filter((name) => !groupedNames.has(name)).sort(), ['B.JPG', 'a.png', 'icon-new.jpg'])
@@ -299,6 +302,42 @@ test('grouping file persists, reads with the folder, and regrouping can be limit
     await service.saveGrouping(folder, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
     const third = await service.listFolder(folder)
     assert.deepEqual(third.grouping.groups, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('output JSON migrates the legacy filename and preserves groups and AiSelectPhoto together', async () => {
+  const { root, folder } = await fixture()
+  try {
+    const icon = path.resolve('icon.jpg')
+    for (const name of ['one.jpg', 'two.jpg']) await copyFile(icon, path.join(folder, name))
+    const service = new ViewAndSelectorService()
+    await writeFile(path.join(folder, LEGACY_GROUP_FILE_NAME), JSON.stringify({
+      version: 1, updatedAt: '2026-12-21T00:00:00.000Z', groups: [['one.jpg']],
+    }), 'utf8')
+
+    const listed = await service.listFolder(folder)
+    assert.equal(listed.grouping.exists, true)
+    assert.deepEqual(listed.grouping.groups, [['one.jpg']])
+    assert.deepEqual(listed.grouping.AiSelectPhoto, [])
+    const names = await readdir(folder)
+    assert.ok(names.includes(GROUP_FILE_NAME), 'the output file must use the new name')
+    assert.ok(!names.includes(LEGACY_GROUP_FILE_NAME), 'the legacy file is renamed, not duplicated')
+
+    const savedAi = await service.saveAiSelection(folder, ['two.jpg', 'missing.jpg', 'one.jpg', 'two.jpg', 'bad/name.jpg'])
+    assert.deepEqual(savedAi.groups, [['one.jpg']])
+    assert.deepEqual(savedAi.AiSelectPhoto, ['two.jpg', 'one.jpg'])
+    let file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))
+    assert.equal(file.version, 2)
+    assert.deepEqual(file.groups, [['one.jpg']])
+    assert.deepEqual(file.AiSelectPhoto, ['two.jpg', 'one.jpg'])
+
+    await service.saveGrouping(folder, [['one.jpg', 'two.jpg']])
+    file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))
+    assert.deepEqual(file.groups, [['one.jpg', 'two.jpg']])
+    assert.deepEqual(file.AiSelectPhoto, ['two.jpg', 'one.jpg'], 'saving groups must not erase the automatic selection')
+    const read = await service.readGrouping(folder, new Set(['two.jpg']))
+    assert.deepEqual(read.groups, [['two.jpg']])
+    assert.deepEqual(read.AiSelectPhoto, ['two.jpg'], 'names no longer present in the folder are ignored')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -415,6 +454,9 @@ test('AI selection job submits group-bounded batches, updates progress after eac
     assert.ok(progress.every((entry) => entry.total === 5))
     assert.ok(progress.slice(1).every((entry) => /已完成第/.test(entry.message)))
     assert.deepEqual(result.selected, ['g1_a.jpg', 'g1_c.jpg', 'g2_a.jpg'])
+    let output = JSON.parse(await readFile(path.join(aiFolder, GROUP_FILE_NAME), 'utf8'))
+    assert.deepEqual(output.AiSelectPhoto, result.selected)
+    assert.deepEqual(output.groups, [])
     assert.equal(result.requested, 3)
     assert.equal(result.total, 5)
     assert.equal(result.batches, 3)
@@ -430,6 +472,8 @@ test('AI selection job submits group-bounded batches, updates progress after eac
     assert.equal(finished.total, 5)
     assert.equal(finished.progress, 5)
     assert.equal(finished.result.selected.length, 2)
+    output = JSON.parse(await readFile(path.join(aiFolder, GROUP_FILE_NAME), 'utf8'))
+    assert.deepEqual(output.AiSelectPhoto, finished.result.selected, 'the newest selection replaces only AiSelectPhoto')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -476,6 +520,9 @@ test('AI selection uploads only the selected images and uses their represented g
     assert.equal(result.requested, 3)
     assert.equal(result.total, selectedFiles.length)
     assert.deepEqual(result.selected, [selectedFiles[0], selectedFiles[2], selectedFiles[3]])
+    let output = JSON.parse(await readFile(path.join(aiFolder, GROUP_FILE_NAME), 'utf8'))
+    assert.deepEqual(output.AiSelectPhoto, result.selected)
+    assert.deepEqual(output.groups, [])
 
     const job = await service.startAiSelectionJob({ folder: aiFolder, groups, files: selectedFiles, batchSize: 2 })
     const finished = await service.waitForJob(job.id)
@@ -484,6 +531,9 @@ test('AI selection uploads only the selected images and uses their represented g
     assert.equal(finished.result.total, selectedFiles.length)
     assert.deepEqual(calls.slice(-3), [selectedFiles.slice(0, 2), [selectedFiles[2]], [selectedFiles[3]]])
     assert.ok(calls.slice(-3).flat().every((name) => selectedFiles.includes(name)))
+    output = JSON.parse(await readFile(path.join(aiFolder, GROUP_FILE_NAME), 'utf8'))
+    assert.deepEqual(output.AiSelectPhoto, finished.result.selected)
+    assert.ok(output.AiSelectPhoto.every((name) => selectedFiles.includes(name)))
 
     const allPlan = await service.prepareAiSelection({ folder: aiFolder, groups, files: [], batchSize: 50 })
     assert.equal(allPlan.selectedOnly, false)

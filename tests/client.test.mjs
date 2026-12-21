@@ -663,7 +663,7 @@ test('AI selection dialog hides batch size, uses the global value, and uploads o
   assert.match(text, /only the 4 selected images will be used for AI selection \(4 candidates/)
   const pick = inputs.find((node) => node.props['aria-label'] === 'Images to select (defaults to selected group count)')
   assert.equal(pick.props.value, '3', 'four selected images cover three groups, so the default is three')
-  const start = collectElements(tree).find((node) => node.type === 'button' && collectText(node).includes('Start AI selection'))
+  const start = collectElements(tree).find((node) => node.type === 'button' && collectText(node).includes('Start auto selection'))
   await start.props.onClick()
   assert.deepEqual(payloads[0], {
     batchSize: 73, pickCount: 3, includeSameName: false, useHdImages: false, files: selectedNames,
@@ -676,7 +676,7 @@ test('AI selection dialog hides batch size, uses the global value, and uploads o
   assert.match(allText, /all images in the current folder will be used for AI selection \(8 candidates/)
   const allPick = collectElements(allTree).find((node) => node.type === 'input' && node.props['aria-label'] === 'Images to select (defaults to selected group count)')
   assert.equal(allPick.props.value, '4')
-  const allStart = collectElements(allTree).find((node) => node.type === 'button' && collectText(node).includes('Start AI selection'))
+  const allStart = collectElements(allTree).find((node) => node.type === 'button' && collectText(node).includes('Start auto selection'))
   await allStart.props.onClick()
   assert.deepEqual(payloads[1], { batchSize: 73, pickCount: 4, includeSameName: false, useHdImages: false })
   assert.equal('files' in payloads[1], false)
@@ -688,6 +688,59 @@ test('AI selection dialog hides batch size, uses the global value, and uploads o
   assert.doesNotMatch(dialogSource, /tr\('单次对比的图片数量'\)/)
   assert.match(dialogSource, /tr\('需要选中的图片数量（默认为选中组数）'\)/)
   assert.match(dialogSource, /if \(plan\.selectedOnly\) payload\.files = plan\.names/)
+  assert.match(dialogSource, /tr\('加载上次选图结果'\)/)
+  assert.match(dialogSource, /tr\('开始自动选图'\)/)
+  assert.doesNotMatch(source, /tr\('开始AI选图'\)/)
   assert.match(source, /defaultBatchSize: prefs\.aiBatchSize/)
   assert.match(source, /selectedNames: Array\.from\(selected\)/)
+  assert.match(source, /savedAiCount: aiSelectPhoto\.length/)
+  assert.match(source, /onLoadSaved: loadLastAiSelection/)
+  assert.match(source, /const applyAiSelection = useCallback\(\(names\) =>/)
+  assert.match(source, /setAiSelectPhoto\(chosen\)/)
+  assert.doesNotMatch(source, /similar_group_image\.json/)
+  assert.match(source, /dsh-photo-view-and-selector-output\.json/)
+})
+
+test('AI selection dialog offers load-last-result beside cancel and disables it when nothing is saved', async () => {
+  const images = [{ name: 'a.jpg' }, { name: 'b.jpg' }, { name: 'c.jpg' }]
+  const loaded = []
+  const tree = renderComponent('AiSelectionDialog', {
+    images, groups: [], selectedNames: [], defaultBatchSize: 50, savedAiCount: 3,
+    onClose() {}, onStart() {}, onLoadSaved() { loaded.push('loaded') },
+  })
+  const buttons = collectElements(tree).filter((node) => node.type === 'button')
+  assert.equal(buttons[0].props.children, 'Cancel')
+  assert.ok(collectText(buttons[1]).join('').endsWith('Load last selection result'))
+  assert.equal(buttons[2].props.children, 'Start auto selection')
+  const load = buttons[1]
+  assert.equal(load.props.disabled, false)
+  assert.match(load.props.title, /last automatic selection result saved in the output file/)
+  load.props.onClick()
+  assert.deepEqual(loaded, ['loaded'])
+
+  const empty = renderComponent('AiSelectionDialog', {
+    images, groups: [], selectedNames: [], defaultBatchSize: 50, savedAiCount: 0, onClose() {}, onStart() {},
+  })
+  const emptyLoad = collectElements(empty).find((node) => node.type === 'button' && collectText(node).includes('Load last selection result'))
+  assert.equal(emptyLoad.props.disabled, true)
+  assert.match(emptyLoad.props.title, /no previous selection result to load/i)
+})
+
+test('loading the saved AI selection restores AiSelectPhoto into the workbench selection', () => {
+  const applyAt = source.indexOf('const applyAiSelection = useCallback(')
+  const loadAt = source.indexOf('const loadLastAiSelection = useCallback(', applyAt)
+  const nextAt = source.indexOf('const submitMatch = useCallback(', loadAt)
+  assert.ok(applyAt >= 0 && loadAt > applyAt && nextAt > loadAt)
+  const applySource = source.slice(applyAt, loadAt)
+  const loadSource = source.slice(loadAt, nextAt)
+  assert.match(applySource, /const next = new Set\(chosen\)/)
+  assert.match(applySource, /setSelected\(next\)/)
+  assert.match(applySource, /selectedRef\.current = next/)
+  assert.match(applySource, /setAiSelectPhoto\(chosen\)/)
+  assert.match(loadSource, /api\('\/groups\?folder=' \+ encodeURIComponent\(folderRef\.current\)\)/)
+  assert.match(loadSource, /aiSelectPhotoRef\.current/)
+  assert.match(loadSource, /applyAiSelection\(saved\)/)
+  assert.match(loadSource, /setModal\(null\)/)
+  assert.match(source, /const savedAiSelection = data\.grouping && Array\.isArray\(data\.grouping\.AiSelectPhoto\)/)
+  assert.match(source, /applyAiSelection\(result\.selected\)/)
 })
