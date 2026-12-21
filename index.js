@@ -2,9 +2,10 @@
 // 注册 Web 工作台 API 与 agent 工具 photo_view_and_selector；图像操作由 lib/service.js 统一提供。
 
 import { createViewAndSelectorService, API_PREFIX } from './lib/service.js'
+import { createDshAiRequest } from './lib/ai-client.js'
 
 export const name = 'photo-view-and-selector'
-export const inject = ['tools', 'webServer']
+export const inject = ['tools', 'webServer', 'llm', 'attachments']
 
 const TOOL_OUTPUT_SCHEMA = {
   type: 'object',
@@ -135,7 +136,8 @@ export function createViewAndSelectorTool(service) {
     description:
       '选片助手：在本机浏览图片文件夹（支持普通图片与 RAW）、按文件名匹配、把选中的图片复制/移动到新建的 筛选_XX 或指定文件夹、移入回收站、拼接缩略图，以及批量或单张调整导出。' +
       '写操作不会覆盖同名文件（自动跳过或追加序号）。移入回收站必须显式传 confirm:true；执行前确认用户已同意。' +
-      '网页工作台与它共用同一套实现，适合让用户在 DSH 左侧「选片助手」里直观选片，或由你根据文件名批量整理。',
+      '网页工作台与它共用同一套实现，适合让用户在 DSH 左侧「选片助手」里直观选片，或由你根据文件名批量整理。' +
+      '网页工作台还支持调用 DeepSeek Flash 自动选片。',
     parameters: TOOL_PARAMETERS,
     output: {
       schema: TOOL_OUTPUT_SCHEMA,
@@ -261,7 +263,11 @@ export function createViewAndSelectorTool(service) {
 
 export function apply(ctx, config = {}) {
   const pythonPath = config && typeof config.pythonPath === 'string' ? config.pythonPath : ''
-  const service = createViewAndSelectorService({ pythonPath, logger: console })
+  const service = createViewAndSelectorService({
+    pythonPath,
+    logger: console,
+    aiRequest: createDshAiRequest(ctx),
+  })
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',

@@ -277,6 +277,51 @@ window.__ModuleLoader__.load({
       '取消相似分组': 'Stop showing groups',
       '显示分组': 'Show groups',
       '没有可显示的分组。': 'No saved groups to show.',
+      '自动选片': 'Auto select',
+      '使用 DeepSeek Flash 自动对比并选出最佳图片': 'Use DeepSeek Flash to compare images and automatically pick the best ones',
+      '单次对比的图片数量': 'Images per comparison',
+      '需要选中的图片数量': 'Images to select',
+      '单次对比的图片数量必须为 1–600 的整数。': 'Images per comparison must be an integer from 1 to 600.',
+      '需要选中的图片数量必须为正整数。': 'Images to select must be a positive integer.',
+      '需要选中的图片数量不能超过候选图片数量（{total} 张）。': 'Images to select cannot exceed the {total} candidate images.',
+      '没有可提交给 AI 的图片。': 'There are no images to submit to AI.',
+      '使用分组筛选以提升精准度': 'Use grouping to improve accuracy',
+      '排除同名图片以降低开销': 'Exclude same-name images to reduce cost',
+      '使用低清图片以降低开销': 'Use low-detail images to reduce cost',
+      '开始AI选图': 'Start AI selection',
+      '使用 DeepSeek Flash 对图片进行比较，并根据模型评分自动勾选最佳图片。': 'Compare images with DeepSeek Flash and automatically select the best-rated images.',
+      '已有分组时按分组边界逐组提交，不会跨组凑满数量；单组超过上限时在本组内分批。': 'With groups, each group is submitted separately and never mixed to fill capacity; a group larger than the limit is split within that group.',
+      '候选 {count} 张 · 共 {batches} 批。': '{count} candidates · {batches} batches.',
+      '包含同名图片': 'Include same-name images',
+      '关闭时，同名但不同后缀（例如 ARW 与 JPG）只保留一张，优先 JPG/PNG；开启后全部计入。': 'When off, files sharing a stem (e.g. ARW and JPG) keep one representative, preferring JPG/PNG; when on, all are included.',
+      '使用高清图片': 'Use high-detail images',
+      '高清约 1000 tokens/张，低清约 200 tokens/张。': 'High detail is about 1,000 tokens/image; low detail is about 200 tokens/image.',
+      '开销预测': 'Cost estimate',
+      '预计 Tokens': 'Estimated tokens',
+      '{tokens} tokens': '{tokens} tokens',
+      '预计费用': 'Estimated cost',
+      '¥{cny} / ${usd}': '¥{cny} / ${usd}',
+      '{count} 张 × {perImage} tokens/张 · 当前为{period}费率': '{count} images × {perImage} tokens/image · current {period} rate',
+      '高峰': 'peak',
+      '空闲': 'off-peak',
+      '高峰时段为北京时间工作日 9:00–12:00、14:00–18:00；其余时间为空闲时段。': 'Peak hours are weekdays 9:00–12:00 and 14:00–18:00 Beijing time; all other times are off-peak.',
+      '正在自动选片': 'Auto-selecting images',
+      '正在准备自动选片…': 'Preparing automatic selection…',
+      '取消选片': 'Cancel selection',
+      '正在使用 DeepSeek Flash 对比图片。关闭此窗口后会继续在后台运行，也可以在任务栏取消。': 'Comparing images with DeepSeek Flash. You can close this window to let it run in the background and cancel it from the task bar.',
+      '每批返回后会更新对比进度；完成后自动选中模型评分最高的图片。': 'Progress updates as each batch returns; when finished, the highest-rated images are selected automatically.',
+      '正在自动选片（{count} 张）': 'Auto-selecting ({count} images)',
+      '自动选片失败': 'AI selection failed',
+      '自动选片完成': 'Auto selection complete',
+      '已自动选中 {count} 张图片（共提交 {total} 张，请求选中 {requested} 张）。': 'Selected {count} images from {total} submitted ({requested} requested).',
+      '选中的图片': 'Selected images',
+      '实际选中的数量少于请求数量，请检查失败信息。': 'Fewer images were selected than requested; please check the failure details.',
+      '实际用量：输入 {input} tokens · 输出 {output} tokens': 'Actual usage: {input} input tokens · {output} output tokens',
+      '部分图片读取失败：': 'Some images could not be read:',
+      '部分批次对比失败：': 'Some comparison batches failed:',
+      '第 {index} 批：{error}': 'Batch {index}: {error}',
+      '已取消自动选片。': 'AI selection cancelled.',
+      '自动选片已结束，但当前文件夹已改变。': 'AI selection finished, but the current folder has changed.',
     }
     const ZH = Object.fromEntries(Object.keys(EN).map((key) => [key, key]))
     let clientCtx = null
@@ -386,6 +431,117 @@ window.__ModuleLoader__.load({
       const d = new Date()
       const p = (n, w = 2) => String(n).padStart(w, '0')
       return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+    }
+
+    const AI_DEFAULT_BATCH_SIZE = 50
+    const AI_DEFAULT_UNGROUPED_PICK_COUNT = 10
+    const AI_MAX_BATCH_SIZE = 600
+    const AI_TOKENS_PER_IMAGE = { hd: 1000, low: 200 }
+    // 单位：百万分之一货币单位，避免浮点相乘误差。费率由选片助手的开销预测口径给定。
+    const AI_COST_MICRO_PER_IMAGE = {
+      hd: { peak: { cny: 15000, usd: 2000 }, offpeak: { cny: 7000, usd: 1000 } },
+      low: { peak: { cny: 4000, usd: 600 }, offpeak: { cny: 2000, usd: 300 } },
+    }
+
+    function aiSelectionPeriod(now = new Date()) {
+      // 北京时间无夏令时；空闲时段为工作日 9–12、14–18 以外以及周末。
+      const beijing = new Date(now.getTime() + 8 * 3600 * 1000)
+      const day = beijing.getUTCDay()
+      const minutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes()
+      const weekday = day >= 1 && day <= 5
+      const workHours = (minutes >= 9 * 60 && minutes < 12 * 60) || (minutes >= 14 * 60 && minutes < 18 * 60)
+      return weekday && workHours ? 'peak' : 'offpeak'
+    }
+
+    function aiSelectionCost(useHdImages, count, now = new Date()) {
+      const quality = useHdImages === true ? 'hd' : 'low'
+      const period = aiSelectionPeriod(now)
+      const tokenPerImage = AI_TOKENS_PER_IMAGE[quality]
+      const rate = AI_COST_MICRO_PER_IMAGE[quality][period]
+      const images = Math.max(0, Math.trunc(Number(count) || 0))
+      return {
+        quality, period, tokenPerImage, images,
+        tokens: images * tokenPerImage,
+        cnyMicro: images * rate.cny,
+        usdMicro: images * rate.usd,
+      }
+    }
+
+    function formatAiNumber(value) {
+      const number = Number(value) || 0
+      return String(Math.round(number)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    }
+
+    function formatAiMoney(micro) {
+      const amount = (Number(micro) || 0) / 1000000
+      return amount.toLocaleString('en-US', { maximumFractionDigits: 4 })
+    }
+
+    function aiImagePreference(name) {
+      const ext = (String(name).match(/\.[^.]+$/) || [''])[0].toLowerCase()
+      return ext === '.jpg' || ext === '.jpeg' || ext === '.png' ? 0 : 1
+    }
+
+    // 与宿主 prepareAiSelection 保持同一套规划：分组是边界，不是可随意补满的容量槽。
+    function aiSelectionPlan(images, groups, options = {}) {
+      const imageNames = (Array.isArray(images) ? images : []).map((item) => (
+        typeof item === 'string' ? item : String(item?.name || '')
+      )).filter(Boolean)
+      const names = [...new Set(imageNames)]
+      const requestedBatchSize = Math.trunc(Number(options.batchSize) || AI_DEFAULT_BATCH_SIZE)
+      const batchSize = Math.max(1, Math.min(AI_MAX_BATCH_SIZE, requestedBatchSize))
+      const includeSameName = options.includeSameName === true
+      const allowed = new Set(names)
+      if (!includeSameName) {
+        const keep = new Map()
+        for (const name of names) {
+          const stem = fileStem(name).toLowerCase()
+          const preference = aiImagePreference(name)
+          const previous = keep.get(stem)
+          if (!previous || preference < previous.preference) keep.set(stem, { name, preference })
+        }
+        allowed.clear()
+        for (const entry of keep.values()) allowed.add(entry.name)
+      }
+      const kept = names.filter((name) => allowed.has(name))
+      const cleanGroups = []
+      const claimed = new Set()
+      for (const rawGroup of (Array.isArray(groups) ? groups : [])) {
+        const members = Array.isArray(rawGroup) ? rawGroup : []
+        const picked = []
+        for (const value of members) {
+          const name = String(value || '')
+          if (!allowed.has(name) || claimed.has(name)) continue
+          claimed.add(name)
+          picked.push(name)
+        }
+        if (picked.length > 0) cleanGroups.push(picked)
+      }
+      const groupedNames = new Set(cleanGroups.flat())
+      const ungrouped = kept.filter((name) => !groupedNames.has(name))
+      const batches = []
+      if (cleanGroups.length > 0) {
+        for (const members of cleanGroups) {
+          for (let offset = 0; offset < members.length; offset += batchSize) {
+            batches.push(members.slice(offset, offset + batchSize))
+          }
+        }
+        for (let offset = 0; offset < ungrouped.length; offset += batchSize) {
+          batches.push(ungrouped.slice(offset, offset + batchSize))
+        }
+      } else {
+        for (let offset = 0; offset < kept.length; offset += batchSize) {
+          batches.push(kept.slice(offset, offset + batchSize))
+        }
+      }
+      const groupsCount = cleanGroups.length
+      const defaultPickCount = groupsCount > 0
+        ? Math.min(groupsCount, kept.length)
+        : Math.min(AI_DEFAULT_UNGROUPED_PICK_COUNT, kept.length)
+      return {
+        names: kept, groups: cleanGroups, batches, total: kept.length, groupsCount,
+        grouped: groupsCount > 0, defaultPickCount,
+      }
     }
 
     function zoomColumns(index) {
@@ -667,6 +823,7 @@ window.__ModuleLoader__.load({
       refresh: ['M20 11a8 8 0 1 0-2.3 5.7', 'M20 4v7h-7'],
       warning: ['M12 3 2.5 20h19z', 'M12 9v5', 'M12 17.2h.01'],
       info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 11v6', 'M12 7.2h.01'],
+      sparkles: ['M11 3.5l1.8 4.7 4.7 1.8-4.7 1.8L11 16.5l-1.8-4.7L4.5 10l4.7-1.8Z', 'M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9Z'],
       arrowLeft: ['M15 5l-7 7 7 7'],
       arrowRight: ['M9 5l7 7-7 7'],
     }
@@ -831,7 +988,14 @@ window.__ModuleLoader__.load({
 .pc-section-title { margin-bottom: 5px; font-size: 12px; font-weight: 650; letter-spacing: .2px; color: var(--dsw-alias-label-primary); }
 .pc-section { border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: 10px; }
 .pc-section:last-of-type { border-bottom: 0; padding-bottom: 0; }
-.pc-cover-warning { padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
+  .pc-cover-warning { padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
+  .pc-ai-warnings { display: flex; flex-direction: column; gap: 5px; }
+  .pc-ai-warning { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-state-warn-primary); font-size: 12px; line-height: 1.45; }
+  .pc-ai-warning svg { flex: 0 0 auto; }
+  .pc-ai-cost { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+  .pc-ai-cost-title { font-size: 12px; font-weight: 650; }
+  .pc-ai-cost-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
+  .pc-ai-cost-row strong { font-variant-numeric: tabular-nums; }
 .pc-coverage-status { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-coverage-status.is-covered { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-success-primary); }
 .pc-coverage-status.is-uncovered { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); }
@@ -2113,6 +2277,127 @@ window.__ModuleLoader__.load({
         error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null))
     }
 
+    function AiSelectionDialog({ images, groups, onClose, onStart }) {
+      const initialPlan = useMemo(() => aiSelectionPlan(images, groups, {
+        batchSize: AI_DEFAULT_BATCH_SIZE, includeSameName: false,
+      }), [images, groups])
+      const [batchText, setBatchText] = useState(String(AI_DEFAULT_BATCH_SIZE))
+      const [pickText, setPickText] = useState(String(initialPlan.defaultPickCount || 1))
+      const [includeSameName, setIncludeSameName] = useState(false)
+      const [useHdImages, setUseHdImages] = useState(false)
+      const [busy, setBusy] = useState(false)
+      const [, setClockTick] = useState(0)
+      useEffect(() => {
+        const timer = setInterval(() => setClockTick((value) => value + 1), 30000)
+        return () => clearInterval(timer)
+      }, [])
+      const batchNumber = Number(batchText)
+      const batchValid = /^\d+$/.test(batchText.trim()) && Number.isInteger(batchNumber) && batchNumber >= 1 && batchNumber <= AI_MAX_BATCH_SIZE
+      const plan = aiSelectionPlan(images, groups, {
+        batchSize: batchValid ? batchNumber : AI_DEFAULT_BATCH_SIZE, includeSameName,
+      })
+      const pickNumber = Number(pickText)
+      const pickInteger = /^\d+$/.test(pickText.trim()) && Number.isInteger(pickNumber) && pickNumber >= 1
+      let validation = ''
+      if (!batchValid) validation = tr('单次对比的图片数量必须为 1–600 的整数。')
+      else if (!pickInteger) validation = tr('需要选中的图片数量必须为正整数。')
+      else if (pickNumber > plan.total) validation = tr('需要选中的图片数量不能超过候选图片数量（{total} 张）。', { total: plan.total })
+      else if (plan.total === 0) validation = tr('没有可提交给 AI 的图片。')
+      const hasGroups = Array.isArray(groups) && groups.length > 0
+      const cost = aiSelectionCost(useHdImages, plan.total, new Date())
+      const warnings = []
+      if (!hasGroups) warnings.push(tr('使用分组筛选以提升精准度'))
+      if (includeSameName) warnings.push(tr('排除同名图片以降低开销'))
+      if (useHdImages) warnings.push(tr('使用低清图片以降低开销'))
+      const start = async () => {
+        if (validation || busy) return
+        setBusy(true)
+        try {
+          const ok = await onStart({
+            batchSize: batchNumber, pickCount: pickNumber,
+            includeSameName, useHdImages,
+          })
+          if (ok) onClose()
+        } finally { setBusy(false) }
+      }
+      return h(Modal, {
+        title: tr('自动选片'), onClose, width: 620,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消')),
+          h('button', { type: 'button', className: 'pc-btn primary', disabled: busy || Boolean(validation), onClick: start },
+            busy ? tr('正在准备…') : tr('开始AI选图'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-hint' }, tr('使用 DeepSeek Flash 对图片进行比较，并根据模型评分自动勾选最佳图片。')),
+        h('div', { className: 'pc-row' },
+          h('label', { className: 'pc-field', style: { flex: '1 1 190px' } },
+            h('span', { className: 'pc-label' }, tr('单次对比的图片数量')),
+            h('input', {
+              className: 'pc-input', type: 'number', min: 1, max: AI_MAX_BATCH_SIZE, step: 1,
+              value: batchText, 'aria-label': tr('单次对比的图片数量'),
+              onChange: (event) => setBatchText(event.target.value),
+            })),
+          h('label', { className: 'pc-field', style: { flex: '1 1 190px' } },
+            h('span', { className: 'pc-label' }, tr('需要选中的图片数量')),
+            h('input', {
+              className: 'pc-input', type: 'number', min: 1, max: Math.max(1, plan.total), step: 1,
+              value: pickText, 'aria-label': tr('需要选中的图片数量'),
+              onChange: (event) => setPickText(event.target.value),
+            }))),
+        h('div', { className: 'pc-hint' }, tr('已有分组时按分组边界逐组提交，不会跨组凑满数量；单组超过上限时在本组内分批。')),
+        h('div', { className: 'pc-hint' }, tr('候选 {count} 张 · 共 {batches} 批。', { count: plan.total, batches: plan.batches.length })),
+        h('label', { className: 'pc-checkbox' },
+          h('input', { type: 'checkbox', checked: includeSameName, onChange: (event) => setIncludeSameName(event.target.checked) }),
+          tr('包含同名图片')),
+        h('div', { className: 'pc-hint' }, tr('关闭时，同名但不同后缀（例如 ARW 与 JPG）只保留一张，优先 JPG/PNG；开启后全部计入。')),
+        h('label', { className: 'pc-checkbox' },
+          h('input', { type: 'checkbox', checked: useHdImages, onChange: (event) => setUseHdImages(event.target.checked) }),
+          tr('使用高清图片')),
+        h('div', { className: 'pc-hint' }, tr('高清约 1000 tokens/张，低清约 200 tokens/张。')),
+        warnings.length > 0 ? h('div', { className: 'pc-ai-warnings' },
+          warnings.map((text, index) => h('div', { className: 'pc-ai-warning', key: index }, icon('warning', 15), h('span', null, text)))) : null,
+        h('div', { className: 'pc-ai-cost', role: 'status' },
+          h('div', { className: 'pc-ai-cost-title' }, tr('开销预测')),
+          h('div', { className: 'pc-ai-cost-row' },
+            h('span', null, tr('预计 Tokens')),
+            h('strong', null, tr('{tokens} tokens', { tokens: formatAiNumber(cost.tokens) }))),
+          h('div', { className: 'pc-ai-cost-row' },
+            h('span', null, tr('预计费用')),
+            h('strong', null, tr('¥{cny} / ${usd}', { cny: formatAiMoney(cost.cnyMicro), usd: formatAiMoney(cost.usdMicro) }))),
+          h('div', { className: 'pc-hint' },
+            tr('{count} 张 × {perImage} tokens/张 · 当前为{period}费率', {
+              count: plan.total, perImage: cost.tokenPerImage, period: cost.period === 'peak' ? tr('高峰') : tr('空闲'),
+            })),
+          h('div', { className: 'pc-hint' }, tr('高峰时段为北京时间工作日 9:00–12:00、14:00–18:00；其余时间为空闲时段。'))),
+        validation ? h('div', { className: 'pc-error', role: 'alert' }, validation) : null))
+    }
+
+    function AiSelectionProgressDialog({ job, onClose, onCancel }) {
+      const total = Math.max(0, Number(job.total) || 0)
+      const done = Math.max(0, Math.min(total || Number(job.progress) || 0, Number(job.progress) || 0))
+      const percent = total > 0 ? Math.round(clamp(done / total, 0, 1) * 100) : null
+      const cancelling = job.cancelling === true
+      const message = cancelling ? tr('正在取消…') : (job.message || tr('正在准备自动选片…'))
+      return h(Modal, {
+        title: tr('正在自动选片'), onClose, width: 580,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', disabled: cancelling, onClick: onCancel }, cancelling ? tr('正在取消…') : tr('取消选片')),
+          h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('后台运行'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-cover-warning' }, icon('info', 16), h('span', null,
+          tr('正在使用 DeepSeek Flash 对比图片。关闭此窗口后会继续在后台运行，也可以在任务栏取消。'))),
+        h('div', { className: 'pc-group-progress' },
+          h('div', {
+            className: 'pc-progress' + (total > 0 ? '' : ' indeterminate'), role: 'progressbar',
+            'aria-valuemin': 0, 'aria-valuemax': total || 100, 'aria-valuenow': total > 0 ? done : undefined,
+          }, h('span', { style: { width: total > 0 ? percent + '%' : '35%' } })),
+          h('div', { className: 'pc-group-progress-meta' },
+            h('span', null, message),
+            h('span', null, total > 0 ? tr('{done} / {total} · {percent}%', { done, total, percent }) : tr('正在准备…')))),
+        h('div', { className: 'pc-hint' }, tr('每批返回后会更新对比进度；完成后自动选中模型评分最高的图片。'))))
+    }
+
     function GroupingProgressDialog({ job, onClose, onCancel }) {
       const total = Math.max(0, Number(job.total) || 0)
       const done = Math.max(0, Math.min(total || Number(job.progress) || 0, Number(job.progress) || 0))
@@ -2145,7 +2430,7 @@ window.__ModuleLoader__.load({
       const cancelled = outcome.cancelled === true
       if (error && !cancelled) {
         return h(Modal, {
-          title: tr('操作失败'), onClose, width: 500,
+          title: tr(outcome.kind === 'ai-selection' ? '自动选片失败' : '操作失败'), onClose, width: 500,
           footer: h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('确定')),
         }, h('div', { className: 'pc-form' },
           h('div', { className: 'pc-error', role: 'alert' }, error),
@@ -2162,6 +2447,40 @@ window.__ModuleLoader__.load({
       const kind = result.kind
       const count = Number(result.succeeded ?? result.count ?? 0)
       const total = Number(result.total ?? count)
+      if (kind === 'ai-selection') {
+        const chosen = Array.isArray(result.selected) ? result.selected : []
+        const requested = Number(result.requested) || chosen.length
+        const usage = result.usage || {}
+        const failedImages = Array.isArray(result.failedImages) ? result.failedImages : []
+        const failedBatches = Array.isArray(result.failedBatches) ? result.failedBatches : []
+        return h(Modal, {
+          title: tr('自动选片完成'), onClose, width: 620,
+          footer: h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('确定')),
+        },
+        h('div', { className: 'pc-form' },
+          h('div', { className: 'pc-hint' },
+            tr('已自动选中 {count} 张图片（共提交 {total} 张，请求选中 {requested} 张）。', {
+              count: chosen.length, total, requested,
+            })),
+          chosen.length > 0 ? h('div', null,
+            h('div', { className: 'pc-label' }, tr('选中的图片')),
+            h('div', { className: 'pc-outcome-files' }, chosen.slice(0, 60).join('\n')),
+            chosen.length > 60 ? h('div', { className: 'pc-hint' }, tr('已有 {count} 项未显示。', { count: chosen.length - 60 })) : null) : null,
+          chosen.length < requested ? h('div', { className: 'pc-cover-warning' }, tr('实际选中的数量少于请求数量，请检查失败信息。')) : null,
+          h('div', { className: 'pc-hint' }, tr('实际用量：输入 {input} tokens · 输出 {output} tokens', {
+            input: formatAiNumber(usage.inputTokens || 0), output: formatAiNumber(usage.outputTokens || 0),
+          })),
+          failedImages.length > 0 ? h('div', null,
+            h('div', { className: 'pc-error' }, tr('部分图片读取失败：') + ' ' + failedImages.length),
+            h('ul', { className: 'pc-outcome-list' }, failedImages.slice(0, 12).map((entry, index) => (
+              h('li', { key: index }, entry.name + '：' + entry.error)
+            )))) : null,
+          failedBatches.length > 0 ? h('div', null,
+            h('div', { className: 'pc-error' }, tr('部分批次对比失败：') + ' ' + failedBatches.length),
+            h('ul', { className: 'pc-outcome-list' }, failedBatches.slice(0, 12).map((entry, index) => (
+              h('li', { key: index }, tr('第 {index} 批：{error}', { index: entry.batch, error: entry.error }))
+            )))) : null))
+      }
       const files = Array.isArray(result.files) ? result.files : []
       const skipped = Array.isArray(result.skipped) ? result.skipped : []
       const failed = Array.isArray(result.failed) ? result.failed : []
@@ -2271,6 +2590,9 @@ window.__ModuleLoader__.load({
       const [groupingOpen, setGroupingOpen] = useState(false)
       const groupingOpenRef = useRef(false)
       groupingOpenRef.current = groupingOpen
+      const [aiProgressOpen, setAiProgressOpen] = useState(false)
+      const aiProgressOpenRef = useRef(false)
+      aiProgressOpenRef.current = aiProgressOpen
       const pendingGroupFocusRef = useRef(null)
       const [toast, setToast] = useState(null)
       const gridRef = useRef(null)
@@ -2336,6 +2658,7 @@ window.__ModuleLoader__.load({
           plainImagesRef.current = data.images || []
           pendingGroupFocusRef.current = { top: 0 }
           setGroupingOpen(false)
+          setAiProgressOpen(false)
           setGroupAssignMode(false)
           placeholderRef.current = 0
           setPlaceholder(0)
@@ -2401,6 +2724,7 @@ window.__ModuleLoader__.load({
           plainImagesRef.current = data.images || []
           pendingGroupFocusRef.current = { top: 0 }
           setGroupingOpen(false)
+          setAiProgressOpen(false)
           setGroupAssignMode(false)
           placeholderRef.current = 0
           setPlaceholder(0)
@@ -2701,6 +3025,10 @@ window.__ModuleLoader__.load({
       }, [job && job.id])
 
       useEffect(() => {
+        if (job && job.type === 'ai-selection') setAiProgressOpen(true)
+      }, [job && job.id])
+
+      useEffect(() => {
         const current = job
         if (!current || current.status !== 'running') return undefined
         const id = current.id
@@ -2761,6 +3089,38 @@ window.__ModuleLoader__.load({
             if (Array.isArray(result.failed) && result.failed.length > 0) {
               notify(tr('有 {count} 张图片读取失败，已各自单独分组。', { count: result.failed.length }), 'info')
             }
+            return
+          }
+          if (current.type === 'ai-selection') {
+            jobRef.current = null
+            setJob(null)
+            setAiProgressOpen(false)
+            setGroupAssignMode(false)
+            if (current.status === 'cancelled') {
+              notify(tr('已取消自动选片。'), 'info')
+              return
+            }
+            if (current.status === 'error') {
+              setOutcome({ kind: current.type, error: current.error || tr('自动选片失败') })
+              return
+            }
+            const result = current.result || {}
+            if (result.folder && result.folder !== folderRef.current) {
+              notify(tr('自动选片已结束，但当前文件夹已改变。'), 'info')
+              return
+            }
+            const knownNames = new Set(imagesRef.current.map((item) => item.name))
+            const chosen = Array.isArray(result.selected)
+              ? result.selected.filter((name) => knownNames.has(name))
+              : []
+            const next = new Set(chosen)
+            setSelected(next)
+            selectedRef.current = next
+            queryOverrideRef.current = null
+            const lastChosen = chosen.length > 0 ? chosen[chosen.length - 1] : null
+            setLastClicked(lastChosen)
+            lastClickedRef.current = lastChosen
+            setOutcome({ kind: current.type, result })
             return
           }
           if (current.status === 'cancelled') {
@@ -3054,7 +3414,7 @@ window.__ModuleLoader__.load({
       }, [notify, requireSelection, startJob])
 
       const handleKeyDown = (event) => {
-        if (modalRef.current || groupingOpenRef.current) return
+        if (modalRef.current || groupingOpenRef.current || aiProgressOpenRef.current) return
         const target = event.target
         const tag = target && target.tagName ? target.tagName : ''
         const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)
@@ -3221,6 +3581,7 @@ window.__ModuleLoader__.load({
         else if (job.type === 'batch-export') jobText = tr('正在导出 {count} 张图片', { count })
         else if (job.type === 'single-export') jobText = tr('正在导出单张图片')
         else if (job.type === 'grouping') jobText = tr('正在分析相似图片（{count} 张）', { count })
+        else if (job.type === 'ai-selection') jobText = tr('正在自动选片（{count} 张）', { count })
         else jobText = tr('正在处理…')
       }
       return h('div', {
@@ -3282,7 +3643,12 @@ window.__ModuleLoader__.load({
                 else if (groupingAction === 'show') { void showSavedGroups() }
                 else { void startGrouping() }
               },
-            }, icon('group', 14), groupingButtonLabel)),
+            }, icon('group', 14), groupingButtonLabel),
+            h('button', {
+              type: 'button', className: 'pc-btn small', title: tr('使用 DeepSeek Flash 自动对比并选出最佳图片'),
+              disabled: images.length === 0 || job !== null || loadingFolder,
+              onClick: () => setModal({ type: 'ai-selection' }),
+            }, icon('sparkles', 14), tr('自动选片'))),
           h('span', { className: 'pc-count', 'aria-live': 'polite' },
             selected.size > 0
               ? h('strong', null, tr('已选 {count} / {total} 张', { count: selected.size, total: images.length }))
@@ -3380,6 +3746,25 @@ window.__ModuleLoader__.load({
         onClose: () => setGroupingOpen(false),
         onCancel: () => { void cancelJob() },
       }) : null,
+      modal && modal.type === 'ai-selection' ? h(AiSelectionDialog, {
+        images: plainImagesRef.current.length ? plainImagesRef.current : images,
+        groups: similarGroups,
+        onClose: () => setModal(null),
+        onStart: async (config) => {
+          setAiProgressOpen(true)
+          const ok = await startJob('ai-selection', {
+            folder: folderRef.current, groups: similarGroupsRef.current, ...config,
+          })
+          if (!ok) setAiProgressOpen(false)
+          if (ok) setModal(null)
+          return ok
+        },
+      }) : null,
+      job && job.type === 'ai-selection' && aiProgressOpen ? h(AiSelectionProgressDialog, {
+        job,
+        onClose: () => setAiProgressOpen(false),
+        onCancel: () => { void cancelJob() },
+      }) : null,
       outcome ? h(OutcomeModal, {
         outcome, onClose: () => setOutcome(null),
         onOpenFolder: (target) => { void openFolder(target, { resetView: true }) },
@@ -3420,7 +3805,11 @@ window.__ModuleLoader__.load({
         TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, OutcomeModal,
       },
       __loader: { ImageLoadController },
-      __helpers: { wheelScrollDelta, tileMetrics, formatPercent, buildGridLayout, layoutHitTest, collectVisibleTiles, collectVisibleHeaders, layoutImageRows, groupedWheelScrollTop },
+      __helpers: {
+        wheelScrollDelta, tileMetrics, formatPercent, buildGridLayout, layoutHitTest,
+        collectVisibleTiles, collectVisibleHeaders, layoutImageRows, groupedWheelScrollTop,
+        aiSelectionPeriod, aiSelectionCost, aiSelectionPlan, formatAiMoney,
+      },
     }
 
   }

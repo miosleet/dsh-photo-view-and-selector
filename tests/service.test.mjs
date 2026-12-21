@@ -5,7 +5,10 @@ import http from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, copyFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { ViewAndSelectorService, API_PREFIX, MUTATION_HEADER, GROUP_FILE_NAME } from '../lib/service.js'
+import {
+  ViewAndSelectorService, API_PREFIX, MUTATION_HEADER, GROUP_FILE_NAME,
+  buildAiSelectionPlan, parseAiRanking,
+} from '../lib/service.js'
 
 const hooks = (signal = new AbortController().signal) => ({ signal, progress() {} })
 
@@ -278,5 +281,114 @@ test('grouping file persists, reads with the folder, and regrouping can be limit
     await service.saveGrouping(folder, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
     const third = await service.listFolder(folder)
     assert.deepEqual(third.grouping.groups, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('AI selection plans group-bounded batches, splits oversized groups in place, and keeps JPG/PNG representatives', () => {
+  const names = [
+    ...Array.from({ length: 40 }, (_, i) => `g1_${String(i).padStart(2, '0')}.jpg`),
+    ...Array.from({ length: 20 }, (_, i) => `g2_${String(i).padStart(2, '0')}.jpg`),
+  ]
+  const grouped = buildAiSelectionPlan(names, [names.slice(0, 40), names.slice(40)], { batchSize: 50 })
+  assert.deepEqual(grouped.batches.map((batch) => batch.names.length), [40, 20])
+  assert.deepEqual(grouped.batches[0].names, names.slice(0, 40))
+  assert.deepEqual(grouped.batches[1].names, names.slice(40))
+  assert.equal(grouped.defaultPickCount, 2)
+
+  const splitNames = [...names.slice(0, 6), ...names.slice(40, 43)]
+  const split = buildAiSelectionPlan(splitNames, [splitNames.slice(0, 6), splitNames.slice(6)], { batchSize: 4 })
+  assert.deepEqual(split.batches.map((batch) => batch.names.length), [4, 2, 3])
+  assert.ok(split.batches[1].names.every((name) => name.startsWith('g1_')))
+  assert.ok(split.batches[2].names.every((name) => name.startsWith('g2_')))
+  assert.notEqual(split.batches[1].groupIndex, split.batches[2].groupIndex)
+
+  const ungrouped = buildAiSelectionPlan(Array.from({ length: 12 }, (_, i) => `u_${i}.jpg`), [], { batchSize: 5 })
+  assert.deepEqual(ungrouped.batches.map((batch) => batch.names.length), [5, 5, 2])
+  assert.equal(ungrouped.defaultPickCount, 10)
+  const small = buildAiSelectionPlan(['a.png', 'b.png'], [], {})
+  assert.equal(small.defaultPickCount, 2)
+
+  const same = ['DSC07829.ARW', 'DSC07829.jpg', 'DSC07830.JPG', 'DSC07831.png', 'DSC07831.ARW', 'other.NEF']
+  const deduped = buildAiSelectionPlan(same, [['DSC07829.ARW', 'DSC07829.jpg'], ['DSC07830.JPG'], ['DSC07831.png', 'DSC07831.ARW'], ['other.NEF']], {})
+  assert.deepEqual(deduped.names, ['DSC07829.jpg', 'DSC07830.JPG', 'DSC07831.png', 'other.NEF'])
+  assert.deepEqual(deduped.groups, [['DSC07829.jpg'], ['DSC07830.JPG'], ['DSC07831.png'], ['other.NEF']])
+  assert.equal(deduped.defaultPickCount, 4)
+  const included = buildAiSelectionPlan(same, [['DSC07829.ARW', 'DSC07829.jpg']], { includeSameName: true })
+  assert.deepEqual(included.names, same)
+  assert.equal(included.total, same.length)
+})
+
+test('AI ranking parser accepts fenced JSON and falls back to filename order when needed', () => {
+  const names = ['a.jpg', 'b.jpg', 'c.jpg']
+  const parsed = parseAiRanking('```json\n{"ranking":[{"name":"b.jpg","score":"91"},{"name":"a.jpg","score":80},{"name":"missing.jpg","score":100}]}\n```', names, 3)
+  assert.deepEqual(parsed, [{ name: 'b.jpg', score: 91 }, { name: 'a.jpg', score: 80 }])
+  const fallback = parseAiRanking('Best to worst: c.jpg then a.jpg then b.jpg', names, 2)
+  assert.deepEqual(fallback.map((item) => item.name), ['c.jpg', 'a.jpg'])
+  assert.throws(() => parseAiRanking('no file names here', names, 2), /无法解析/)
+})
+
+test('AI selection job submits group-bounded batches, updates progress after each return, and selects the highest scores', async () => {
+  const { root, folder } = await fixture()
+  try {
+    const icon = path.resolve('icon.jpg')
+    const aiFolder = path.join(root, 'ai-source')
+    await mkdir(aiFolder)
+    for (const name of ['g1_a.jpg', 'g1_b.jpg', 'g1_c.jpg', 'g2_a.jpg', 'g2_b.jpg']) {
+      await copyFile(icon, path.join(aiFolder, name))
+    }
+    const groups = [['g1_a.jpg', 'g1_b.jpg', 'g1_c.jpg'], ['g2_a.jpg', 'g2_b.jpg']]
+    const calls = []
+    const service = new ViewAndSelectorService({
+      aiRequest: async ({ prompt, images }) => {
+        assert.ok(prompt.includes('JSON'))
+        calls.push(images.map((image) => image.name))
+        assert.ok(images.every((image) => image.bytes.length > 1000 && image.mime.startsWith('image/')))
+        const ranking = images.map((image, index) => ({ name: image.name, score: 90 - index * 10 }))
+        return { text: JSON.stringify({ ranking }), usage: { inputTokens: images.length * 100, outputTokens: images.length * 10 } }
+      },
+    })
+    const plan = await service.prepareAiSelection({
+      folder: aiFolder, groups, batchSize: 2, pickCount: 3, includeSameName: false, useHdImages: false,
+    })
+    assert.deepEqual(plan.batches.map((batch) => batch.names), [
+      ['g1_a.jpg', 'g1_b.jpg'], ['g1_c.jpg'], ['g2_a.jpg', 'g2_b.jpg'],
+    ])
+    const progress = []
+    const result = await service.runAiSelection(plan, {
+      signal: new AbortController().signal,
+      progress: (current, total, message) => progress.push({ current, total, message }),
+    })
+    assert.deepEqual(calls, [['g1_a.jpg', 'g1_b.jpg'], ['g1_c.jpg'], ['g2_a.jpg', 'g2_b.jpg']])
+    assert.deepEqual(progress.map((entry) => entry.current), [0, 2, 3, 5])
+    assert.ok(progress.every((entry) => entry.total === 5))
+    assert.ok(progress.slice(1).every((entry) => /已完成第/.test(entry.message)))
+    assert.deepEqual(result.selected, ['g1_a.jpg', 'g1_c.jpg', 'g2_a.jpg'])
+    assert.equal(result.requested, 3)
+    assert.equal(result.total, 5)
+    assert.equal(result.batches, 3)
+    assert.equal(result.usage.inputTokens, 500)
+    assert.equal(result.usage.outputTokens, 50)
+    assert.deepEqual(result.failedImages, [])
+    assert.deepEqual(result.failedBatches, [])
+
+    const job = await service.startAiSelectionJob({ folder: aiFolder, groups, batchSize: 2, pickCount: 2 })
+    const finished = await service.waitForJob(job.id)
+    assert.equal(finished.status, 'done')
+    assert.equal(finished.type, 'ai-selection')
+    assert.equal(finished.total, 5)
+    assert.equal(finished.progress, 5)
+    assert.equal(finished.result.selected.length, 2)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('AI selection rejects missing model service and invalid image selection counts', async () => {
+  const { root, folder } = await fixture()
+  try {
+    const unavailable = new ViewAndSelectorService()
+    await assert.rejects(() => unavailable.startAiSelectionJob({ folder }), /DeepSeek Flash/)
+    const service = new ViewAndSelectorService({ aiRequest: async () => ({ text: '{"ranking":[]}' }) })
+    await assert.rejects(() => service.prepareAiSelection({ folder, batchSize: 0 }), /1–600/)
+    await assert.rejects(() => service.prepareAiSelection({ folder, batchSize: 50, pickCount: 3 }), /需要选中的图片数量/)
+    await assert.rejects(() => service.prepareAiSelection({ folder: path.join(root, 'missing') }), /无法访问文件夹/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })

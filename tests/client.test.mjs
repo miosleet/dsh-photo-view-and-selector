@@ -342,3 +342,70 @@ test('grouped wheel scrolling advances the first fully visible row across group 
   assert.equal(helpers.groupedWheelScrollTop(layout, 60, 500, 100, 0), 181)
   assert.equal(helpers.wheelScrollDelta(500, 100, 100, 0), 100) // 非分组网格保持原行为
 })
+
+test('AI selection planning keeps groups as hard boundaries and never fills spare capacity from the next group', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { aiSelectionPlan } = definition.factory(() => fakeReact).__helpers
+  const names = [
+    ...Array.from({ length: 40 }, (_, i) => `g1_${String(i).padStart(2, '0')}.jpg`),
+    ...Array.from({ length: 20 }, (_, i) => `g2_${String(i).padStart(2, '0')}.jpg`),
+  ]
+  const grouped = aiSelectionPlan(names, [names.slice(0, 40), names.slice(40)], { batchSize: 50, includeSameName: false })
+  assert.deepEqual(grouped.batches.map((batch) => batch.length), [40, 20])
+  assert.deepEqual(grouped.batches[0], names.slice(0, 40))
+  assert.deepEqual(grouped.batches[1], names.slice(40))
+  assert.equal(grouped.defaultPickCount, 2)
+
+  // 超过单次上限的组只在组内拆批，余数不会和下一组混在一起。
+  const splitNames = [...names.slice(0, 6), ...names.slice(40, 43)]
+  const split = aiSelectionPlan(splitNames, [splitNames.slice(0, 6), splitNames.slice(6)], { batchSize: 4, includeSameName: false })
+  assert.deepEqual(split.batches.map((batch) => batch.length), [4, 2, 3])
+  assert.ok(split.batches[1].every((name) => name.startsWith('g1_')))
+  assert.ok(split.batches[2].every((name) => name.startsWith('g2_')))
+
+  const ungrouped = aiSelectionPlan(Array.from({ length: 12 }, (_, i) => `u_${i}.jpg`), [], { batchSize: 5, includeSameName: false })
+  assert.deepEqual(ungrouped.batches.map((batch) => batch.length), [5, 5, 2])
+  assert.equal(ungrouped.defaultPickCount, 10)
+  assert.equal(aiSelectionPlan(['a.png', 'b.png'], [], {}).defaultPickCount, 2)
+})
+
+test('AI selection same-name filtering keeps a JPG/PNG representative by default and includes every variant when enabled', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { aiSelectionPlan } = definition.factory(() => fakeReact).__helpers
+  const names = ['DSC07829.ARW', 'DSC07829.jpg', 'DSC07830.JPG', 'DSC07831.png', 'DSC07831.ARW', 'other.NEF']
+  const groups = [['DSC07829.ARW', 'DSC07829.jpg'], ['DSC07830.JPG'], ['DSC07831.png', 'DSC07831.ARW'], ['other.NEF']]
+  const filtered = aiSelectionPlan(names, groups, { batchSize: 50, includeSameName: false })
+  assert.deepEqual(filtered.names, ['DSC07829.jpg', 'DSC07830.JPG', 'DSC07831.png', 'other.NEF'])
+  assert.deepEqual(filtered.groups, [['DSC07829.jpg'], ['DSC07830.JPG'], ['DSC07831.png'], ['other.NEF']])
+  assert.equal(filtered.defaultPickCount, 4)
+  const included = aiSelectionPlan(names, groups, { batchSize: 50, includeSameName: true })
+  assert.deepEqual(included.names, names)
+  assert.equal(included.total, names.length)
+})
+
+test('AI cost estimate follows the selected quality and Beijing-time peak window', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { aiSelectionCost, aiSelectionPeriod, formatAiMoney } = definition.factory(() => fakeReact).__helpers
+  const mondayPeak = new Date('2026-12-21T08:30:00Z') // 16:30 Beijing
+  const mondayOffpeak = new Date('2026-12-21T10:00:00Z') // 18:00 Beijing
+  const sundayOffpeak = new Date('2026-12-20T02:00:00Z') // Sunday 10:00 Beijing
+  assert.equal(aiSelectionPeriod(mondayPeak), 'peak')
+  assert.equal(aiSelectionPeriod(mondayOffpeak), 'offpeak')
+  assert.equal(aiSelectionPeriod(sundayOffpeak), 'offpeak')
+  assert.equal(aiSelectionPeriod(new Date('2026-12-21T03:59:00Z')), 'peak') // 11:59
+  assert.equal(aiSelectionPeriod(new Date('2026-12-21T04:00:00Z')), 'offpeak') // 12:00
+  assert.equal(aiSelectionPeriod(new Date('2026-12-21T05:59:00Z')), 'offpeak') // 13:59
+  assert.equal(aiSelectionPeriod(new Date('2026-12-21T06:00:00Z')), 'peak') // 14:00
+
+  const lowPeak = aiSelectionCost(false, 50, mondayPeak)
+  assert.deepEqual({ tokens: lowPeak.tokens, cny: lowPeak.cnyMicro, usd: lowPeak.usdMicro }, { tokens: 10000, cny: 200000, usd: 30000 })
+  const highPeak = aiSelectionCost(true, 50, mondayPeak)
+  assert.deepEqual({ tokens: highPeak.tokens, cny: highPeak.cnyMicro, usd: highPeak.usdMicro }, { tokens: 50000, cny: 750000, usd: 100000 })
+  const highOffpeak = aiSelectionCost(true, 50, mondayOffpeak)
+  assert.deepEqual({ tokens: highOffpeak.tokens, cny: highOffpeak.cnyMicro, usd: highOffpeak.usdMicro }, { tokens: 50000, cny: 350000, usd: 50000 })
+  const lowOffpeak = aiSelectionCost(false, 50, mondayOffpeak)
+  assert.deepEqual({ tokens: lowOffpeak.tokens, cny: lowOffpeak.cnyMicro, usd: lowOffpeak.usdMicro }, { tokens: 10000, cny: 100000, usd: 15000 })
+  assert.equal(formatAiMoney(750000), '0.75')
+  assert.equal(formatAiMoney(30000), '0.03')
+  assert.equal(formatAiMoney(300), '0.0003')
+})
