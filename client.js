@@ -13,10 +13,30 @@ window.__ModuleLoader__.load({
     const WHEEL_FIXED_STEP = 45
     const ZOOM_LEVELS = [0.10, 0.12, 0.145, 0.175, 0.21, 0.255, 0.31, 0.47, 0.58, 0.82, 1.00, 1.25, 1.55, 1.90, 2.40, 3.00, 4.00]
     const SINGLE_COLUMN_ZOOM_INDEX = ZOOM_LEVELS.findIndex((zoom) => zoom >= 0.55)
+    const GROUPING_TIER_IDS = ['strict', 'standard', 'loose']
+    const LEGACY_GROUPING_TIER_IDS = { high: 'strict', medium: 'standard', low: 'loose' }
+    const LEGACY_GROUPING_TIER_SOURCE = { strict: 'high', standard: 'medium', loose: 'low' }
+    const DEFAULT_GROUPING_TIERS = {
+      strict: { dThreshold: 18, aThreshold: 22, aspectTolerance: 0.06, correlationThreshold: 0.70 },
+      standard: { dThreshold: 25, aThreshold: 30, aspectTolerance: 0.10, correlationThreshold: 0.50 },
+      loose: { dThreshold: 35, aThreshold: 40, aspectTolerance: 0.16, correlationThreshold: 0.32 },
+    }
+    const GROUPING_TIER_META = [
+      { id: 'strict', label: '严格' },
+      { id: 'standard', label: '标准' },
+      { id: 'loose', label: '宽松' },
+    ]
+    const GROUPING_PARAM_HELP = {
+      dThreshold: 'dHash 阈值（0–64）：比较相邻像素的明暗变化，数值为两张图允许不同的位数；越大越容易归为同组。',
+      aThreshold: 'aHash 阈值（0–64）：比较灰度缩略图各区域相对平均亮度的明暗分布，数值为两张图允许不同的位数；越大越容易归为同组。',
+      aspectTolerance: '宽高比容差（0–100%）：两张图宽高比允许相差的最大相对比例；越大越容易归为同组。',
+      correlationThreshold: '相关系数下限（0–1）：标准化灰度缩略图整体明暗布局的 Pearson 相关系数最低要求；越小越容易归为同组。',
+    }
     const DEFAULT_PREFS = {
-      prefsVersion: 2, lastFolder: '', zoomIndex: 0, previewEdge: 1280,
+      prefsVersion: 4, lastFolder: '', zoomIndex: 0, previewEdge: 1280,
       previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80, loadAllThumbnails: false,
       exportFormat: 'jpg', exportMaxMB: '', exportLongEdge: '', lastOutputDir: '', recentFolders: [],
+      groupingTier: 'standard', groupingTiers: DEFAULT_GROUPING_TIERS, aiBatchSize: 50,
     }
 
     // 浏览器端文案以中文原文为 key；en 提供英文，zh 直接从 en 的 key 生成。
@@ -137,7 +157,7 @@ window.__ModuleLoader__.load({
       '打开文件夹后加载全部缩略图': 'Load all thumbnails after opening',
       '网格缩略图默认 4 个并行、完整画质默认 2 个并行；数值越大越快，占用的内存也越多。': 'Grid previews default to 4 workers and full-quality loads to 2; higher values are faster but use more memory.',
       '按 CPU 核心数限制时以本机核心数为上限。': 'When capped by CPU cores, the local core count is the upper bound.',
-      '默认 80；超出后优先淘汰离可视区域最远的缩略图。': 'Default 80; the farthest thumbnails from the viewport are evicted first.',
+      '默认缩略图缓存数量；超出后优先淘汰离可视区域最远的缩略图。': 'Default thumbnail cache size; the farthest thumbnails from the viewport are evicted first.',
       '适合小文件夹或希望滚动时不再解码的场景；会保留全部缩略图到内存。': 'Good for small folders or avoiding re-decodes while scrolling; keeps all thumbnails in memory.',
       '完整画质缓存最多保留 3 张。': 'Up to 3 full-quality images are kept in memory.',
       '正在加载 {done} / {total} 张缩略图': 'Loading {done} of {total} thumbnails',
@@ -235,8 +255,6 @@ window.__ModuleLoader__.load({
       '正在处理…': 'Working…',
       '操作失败': 'Operation failed',
       // similar-image grouping
-      '按 dHash/aHash 指纹将相似图片分组（会重新读取全部图片，可能较慢）': 'Group similar images by dHash/aHash fingerprints (all images are read again; this may take a while)',
-      '相似分组': 'Group similar',
       '选择这一组': 'Select this group',
       '取消选择这一组': 'Deselect this group',
       '选择第 {index} 组的全部图片': 'Select all images in group {index}',
@@ -248,12 +266,12 @@ window.__ModuleLoader__.load({
       '相似图片分组失败': 'Similar-image grouping failed',
       '分组已结束，但当前文件夹已改变。': 'Grouping finished, but the current folder has changed.',
       '有 {count} 张图片读取失败，已各自单独分组。': '{count} images could not be read and were placed in their own groups.',
-      '正在读取并计算图片指纹…': 'Reading images and calculating fingerprints…',
+      '正在读取并预处理图片…': 'Reading and preprocessing images…',
       '取消分类': 'Cancel grouping',
       '后台运行': 'Run in background',
       '正在准备…': 'Preparing…',
       '{done} / {total} · {percent}%': '{done} / {total} · {percent}%',
-      '将对需要分析的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。': 'The {total} images to analyze will be read again to calculate dHash/aHash fingerprints. If "Load all thumbnails after opening" is off, some images are no longer kept in memory and must be read again, which can take longer. Comparison runs on background threads; please wait.',
+      '将对当前文件夹的全部 {total} 张图片重新读取并预处理：转为灰度、保持宽高比缩放，按 2%–98% 分位裁剪高光与阴影，再做零均值、单位标准差归一化，最后比较 dHash、aHash 与标准化灰度缩略图的相关系数。重新分组会替换已有分组（包括手动调整）；对比在后台线程中进行，请稍候。': 'All {total} images in this folder will be read again and preprocessed: converted to grayscale, scaled with aspect ratio preserved, exposure-clipped at the 2nd–98th percentiles, standardized to zero mean and unit standard deviation, then compared using dHash, aHash, and normalized grayscale thumbnail correlation. Regrouping replaces existing groups, including manual edits; comparison runs on background threads, so please wait.',
       '完成后会按组显示横线与分组复选框，并重新加载已选中的图片。': 'When finished, groups will be separated by rules with group checkboxes, and selected images will be reloaded.',
       '复制到新筛选': 'Copy to new filter',
       '复制到文件夹': 'Copy to folder',
@@ -271,19 +289,47 @@ window.__ModuleLoader__.load({
       '第 {index} 组 共 {count} 张': 'Group {index} · {count} images',
       '已创建新分组（{count} 张）。': 'Created a new group ({count} images).',
       '已将 {count} 张图片移到目标组。': 'Moved {count} images to the target group.',
-      '取消分组显示；分组记录仍保留在 similar_group_image.json 中': 'Stop showing groups; the grouping record remains in similar_group_image.json',
-      '读取 similar_group_image.json 并按保存的分组显示': 'Read similar_group_image.json and show the saved groups',
-      '仅对未分组的图片计算指纹：{count} 张': 'Fingerprint only the ungrouped images: {count}',
-      '取消相似分组': 'Stop showing groups',
-      '显示分组': 'Show groups',
       '没有可显示的分组。': 'No saved groups to show.',
+      '相似图片分组…': 'Group similar images…',
+      '相似图片分组': 'Group similar images',
+      '关闭分组': 'Close groups',
+      '打开相似图片分组对话框，可使用上次分组或重新分组': 'Open the similar-image grouping dialog to use the last grouping or regroup',
+      '关闭当前分组视图；分组记录仍保留在 similar_group_image.json 中': 'Close the current grouped view; the grouping record remains in similar_group_image.json',
+      '选择相似度档位': 'Choose a similarity tier',
+      '严格': 'Strict',
+      '标准': 'Standard',
+      '宽松': 'Loose',
+      'dHash 阈值（0–64）：比较相邻像素的明暗变化，数值为两张图允许不同的位数；越大越容易归为同组。': 'dHash threshold (0–64): compares light/dark changes between neighboring pixels; the value is how many differing bits are allowed between two images. Larger values group more images together.',
+      'aHash 阈值（0–64）：比较灰度缩略图各区域相对平均亮度的明暗分布，数值为两张图允许不同的位数；越大越容易归为同组。': 'aHash threshold (0–64): compares how regions of the grayscale thumbnail differ from its average brightness; the value is how many differing bits are allowed between two images. Larger values group more images together.',
+      '宽高比容差（0–100%）：两张图宽高比允许相差的最大相对比例；越大越容易归为同组。': 'Aspect tolerance (0–100%): maximum relative difference allowed between the aspect ratios of two images. Larger values group more images together.',
+      '相关系数下限（0–1）：标准化灰度缩略图整体明暗布局的 Pearson 相关系数最低要求；越小越容易归为同组。': 'Correlation minimum (0–1): minimum Pearson correlation required between the overall light/dark layout of normalized grayscale thumbnails. Lower values group more images together.',
+      'dHash ≤{d} · aHash ≤{a} · 宽高比容差 ≤{aspect} · 相关系数 ≥{corr}': 'dHash ≤{d} · aHash ≤{a} · Aspect tolerance ≤{aspect} · Correlation ≥{corr}',
+      '使用上次分组': 'Use last grouping',
+      '重新分组': 'Regroup',
+      '调整档位参数…': 'Adjust tier settings…',
+      '上次分组：{count} 组。直接读取已有结果，不会重新计算。': 'Last grouping: {count} groups. Reads the saved result without recalculating.',
+      '当前文件夹还没有已保存的分组结果。': 'There is no saved grouping result for this folder yet.',
+      '将对当前文件夹的全部 {count} 张图片按“{tier}”重新计算；已有分组（包括手动调整）会被替换。': 'All {count} images in this folder will be recalculated using “{tier}”; existing groups, including manual edits, will be replaced.',
+      '相似图片分组档位': 'Similar-image grouping tiers',
+      '严格档最严格，宽松档最宽松；dHash/aHash 阈值越大、宽高比容差越大、相关系数下限越低，越容易分到同组。': 'Strict is the strictest tier and Loose the loosest; larger dHash/aHash thresholds and aspect tolerance, or a lower correlation minimum, group more images together.',
+      '数值调整后，下次点击“重新分组”时生效。': 'Changes take effect the next time you click “Regroup”.',
+      'dHash 阈值': 'dHash threshold',
+      'aHash 阈值': 'aHash threshold',
+      '宽高比容差 (%)': 'Aspect tolerance (%)',
+      '相关系数下限': 'Correlation minimum',
+      '每个档位的 dHash、aHash 阈值必须为 0–64 的整数。': 'Each tier’s dHash and aHash thresholds must be integers from 0 to 64.',
+      '每个档位的宽高比容差必须为 0–100 的百分数。': 'Each tier’s aspect tolerance must be a percentage from 0 to 100.',
+      '每个档位的相关系数下限必须为 0–1 的数值。': 'Each tier’s correlation minimum must be a number from 0 to 1.',
+      '自动选片会直接使用这里的“单次对比的图片数量”，该设置只在全局设置中显示和修改。': 'Auto select always uses this “Images per comparison” value; it is shown and changed only in global Settings.',
       '自动选片': 'Auto select',
       '使用 DeepSeek Flash 自动对比并选出最佳图片': 'Use DeepSeek Flash to compare images and automatically pick the best ones',
       '单次对比的图片数量': 'Images per comparison',
-      '需要选中的图片数量': 'Images to select',
+      '需要选中的图片数量（默认为选中组数）': 'Images to select (defaults to selected group count)',
       '单次对比的图片数量必须为 1–600 的整数。': 'Images per comparison must be an integer from 1 to 600.',
-      '需要选中的图片数量必须为正整数。': 'Images to select must be a positive integer.',
-      '需要选中的图片数量不能超过候选图片数量（{total} 张）。': 'Images to select cannot exceed the {total} candidate images.',
+      '需要选中的图片数量（默认为选中组数）必须为正整数。': 'Images to select (defaults to selected group count) must be a positive integer.',
+      '需要选中的图片数量（默认为选中组数）不能超过候选图片数量（{total} 张）。': 'Images to select (defaults to selected group count) cannot exceed the {total} candidate images.',
+      '已选择图片：本次仅使用选中的 {input} 张图片参与自动选片（同名筛选后候选 {count} 张）。': 'Images are selected: only the {input} selected images will be used for AI selection ({count} candidates after same-name filtering).',
+      '未选择图片：本次使用当前文件夹的全部图片参与自动选片（同名筛选后候选 {count} 张）。': 'No images are selected: all images in the current folder will be used for AI selection ({count} candidates after same-name filtering).',
       '没有可提交给 AI 的图片。': 'There are no images to submit to AI.',
       '使用分组筛选以提升精准度': 'Use grouping to improve accuracy',
       '排除同名图片以降低开销': 'Exclude same-name images to reduce cost',
@@ -338,17 +384,61 @@ window.__ModuleLoader__.load({
       return String(text).replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match))
     }
 
+    function validGroupingTier(value) {
+      if (GROUPING_TIER_IDS.includes(value)) return value
+      return LEGACY_GROUPING_TIER_IDS[value] || 'standard'
+    }
+
+    function normalizeGroupingTier(value, fallback = DEFAULT_GROUPING_TIERS.standard) {
+      const source = value && typeof value === 'object' ? value : {}
+      const integer = (candidate, low, high, previous) => (
+        Number.isInteger(candidate) && candidate >= low && candidate <= high ? candidate : previous
+      )
+      const number = (candidate, low, high, previous) => (
+        typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= low && candidate <= high ? candidate : previous
+      )
+      return {
+        dThreshold: integer(source.dThreshold, 0, 64, fallback.dThreshold),
+        aThreshold: integer(source.aThreshold, 0, 64, fallback.aThreshold),
+        aspectTolerance: number(source.aspectTolerance, 0, 1, fallback.aspectTolerance),
+        correlationThreshold: number(source.correlationThreshold, 0, 1, fallback.correlationThreshold),
+      }
+    }
+
+    function normalizeGroupingTiers(value) {
+      const source = value && typeof value === 'object' ? value : {}
+      return Object.fromEntries(GROUPING_TIER_IDS.map((id) => {
+        const candidate = source[id] !== undefined ? source[id] : source[LEGACY_GROUPING_TIER_SOURCE[id]]
+        return [id, normalizeGroupingTier(candidate, DEFAULT_GROUPING_TIERS[id])]
+      }))
+    }
+
+    function groupingAspectText(value) {
+      return String(Number((value * 100).toFixed(4)))
+    }
+
+    function formatTierNumber(value) {
+      return String(Number(Number(value).toFixed(4)))
+    }
+
     function readPrefs() {
       try {
         const raw = window.localStorage.getItem(PREFS_KEY)
         const parsed = raw ? JSON.parse(raw) : null
         if (parsed && typeof parsed === 'object') {
-          const merged = { ...DEFAULT_PREFS, ...parsed }
+          const fromCurrentPrefs = Number(parsed.prefsVersion) >= 4
+          const merged = {
+            ...DEFAULT_PREFS, ...parsed,
+            groupingTier: validGroupingTier(parsed.groupingTier),
+            groupingTiers: normalizeGroupingTiers(fromCurrentPrefs ? parsed.groupingTiers : undefined),
+            aiBatchSize: Number.isInteger(parsed.aiBatchSize) && parsed.aiBatchSize >= 1 && parsed.aiBatchSize <= 600
+              ? parsed.aiBatchSize : DEFAULT_PREFS.aiBatchSize,
+          }
           // 旧版默认值 768；无版本号的旧偏好升级到 README 约定的 1280 默认预览最长边。
           if (!parsed.prefsVersion) {
             if (Number(parsed.previewEdge) === 768) merged.previewEdge = 1280
-            merged.prefsVersion = 2
           }
+          merged.prefsVersion = 4
           return merged
         }
       } catch { /* ignore corrupted local preferences */ }
@@ -488,13 +578,16 @@ window.__ModuleLoader__.load({
         typeof item === 'string' ? item : String(item?.name || '')
       )).filter(Boolean)
       const names = [...new Set(imageNames)]
+      const selectedNames = new Set((Array.isArray(options.selectedNames) ? options.selectedNames : []).map(String).filter(Boolean))
+      const selectedOnly = selectedNames.size > 0
+      const scopedNames = selectedOnly ? names.filter((name) => selectedNames.has(name)) : names
       const requestedBatchSize = Math.trunc(Number(options.batchSize) || AI_DEFAULT_BATCH_SIZE)
       const batchSize = Math.max(1, Math.min(AI_MAX_BATCH_SIZE, requestedBatchSize))
       const includeSameName = options.includeSameName === true
-      const allowed = new Set(names)
+      const allowed = new Set(scopedNames)
       if (!includeSameName) {
         const keep = new Map()
-        for (const name of names) {
+        for (const name of scopedNames) {
           const stem = fileStem(name).toLowerCase()
           const preference = aiImagePreference(name)
           const previous = keep.get(stem)
@@ -503,7 +596,7 @@ window.__ModuleLoader__.load({
         allowed.clear()
         for (const entry of keep.values()) allowed.add(entry.name)
       }
-      const kept = names.filter((name) => allowed.has(name))
+      const kept = scopedNames.filter((name) => allowed.has(name))
       const cleanGroups = []
       const claimed = new Set()
       for (const rawGroup of (Array.isArray(groups) ? groups : [])) {
@@ -540,7 +633,7 @@ window.__ModuleLoader__.load({
         : Math.min(AI_DEFAULT_UNGROUPED_PICK_COUNT, kept.length)
       return {
         names: kept, groups: cleanGroups, batches, total: kept.length, groupsCount,
-        grouped: groupsCount > 0, defaultPickCount,
+        grouped: groupsCount > 0, defaultPickCount, selectedOnly, inputCount: scopedNames.length,
       }
     }
 
@@ -886,7 +979,7 @@ window.__ModuleLoader__.load({
 .pc-btn.ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
 .pc-icon-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .pc-icon-btn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
-.pc-btn:focus-visible, .pc-icon-btn:focus-visible, .pc-input:focus-visible, .pc-select:focus-visible, .pc-tile:focus-visible, .pc-checkbox input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.pc-btn:focus-visible, .pc-icon-btn:focus-visible, .pc-input:focus-visible, .pc-select:focus-visible, .pc-tile:focus-visible, .pc-checkbox input:focus-visible, .pc-tier-option:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .pc-input, .pc-select { height: 32px; min-width: 0; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); outline: none; }
 .pc-input:hover, .pc-select:hover { border-color: var(--dsw-alias-label-secondary); }
 .pc-input:focus, .pc-select:focus { border-color: var(--dsw-alias-brand-primary); }
@@ -996,6 +1089,20 @@ window.__ModuleLoader__.load({
   .pc-ai-cost-title { font-size: 12px; font-weight: 650; }
   .pc-ai-cost-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
   .pc-ai-cost-row strong { font-variant-numeric: tabular-nums; }
+.pc-tier-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pc-tier-option { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; padding: 10px 11px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); text-align: left; cursor: pointer; }
+.pc-tier-option:hover { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); }
+.pc-tier-option.is-selected { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-1)); box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary); }
+.pc-tier-option-title { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; }
+.pc-tier-option-title svg { flex: 0 0 auto; color: var(--dsw-alias-brand-primary); }
+.pc-tier-option-meta { color: var(--dsw-alias-label-secondary); font-size: 10.5px; line-height: 1.55; font-variant-numeric: tabular-nums; }
+.pc-tier-settings { display: flex; flex-direction: column; gap: 8px; }
+.pc-tier-setting { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.pc-tier-setting-title { font-size: 12px; font-weight: 650; }
+.pc-tier-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pc-tier-fields .pc-field { gap: 3px; }
+.pc-tier-fields .pc-label { font-size: 11px; }
+.pc-tier-fields .pc-input { width: 100%; height: 30px; padding: 0 7px; }
 .pc-coverage-status { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-coverage-status.is-covered { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-success-primary); }
 .pc-coverage-status.is-uncovered { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); }
@@ -1030,6 +1137,8 @@ window.__ModuleLoader__.load({
   .pc-single-body { flex-direction: column; overflow: auto; }
   .pc-single-preview { flex: 0 0 auto; height: 280px; min-height: 220px; }
   .pc-single-editor { flex: 0 0 auto; width: 100%; border-left: 0; border-top: 1px solid var(--dsw-alias-border-l1); overflow: visible; }
+  .pc-tier-grid { grid-template-columns: 1fr; }
+  .pc-tier-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 `
     // </style>
@@ -2033,10 +2142,23 @@ window.__ModuleLoader__.load({
       const [format, setFormat] = useState(prefs.exportFormat === 'png' ? 'png' : 'jpg')
       const [maxMB, setMaxMB] = useState(prefs.exportMaxMB || '')
       const [longEdge, setLongEdge] = useState(prefs.exportLongEdge || '')
+      const [aiBatchSizeText, setAiBatchSizeText] = useState(String(prefs.aiBatchSize || AI_DEFAULT_BATCH_SIZE))
+      const [tierInputs, setTierInputs] = useState(() => {
+        const normalized = normalizeGroupingTiers(prefs.groupingTiers)
+        return Object.fromEntries(GROUPING_TIER_IDS.map((id) => [id, {
+          dThreshold: String(normalized[id].dThreshold),
+          aThreshold: String(normalized[id].aThreshold),
+          aspectPercent: groupingAspectText(normalized[id].aspectTolerance),
+          correlationThreshold: String(normalized[id].correlationThreshold),
+        }]))
+      })
       const [refreshing, setRefreshing] = useState(false)
       const [error, setError] = useState('')
       const python = status && status.python ? status.python : null
       const rawOk = python && python.rawpy
+      const updateTierInput = (id, field, value) => {
+        setTierInputs((prev) => ({ ...prev, [id]: { ...prev[id], [field]: value } }))
+      }
       const refresh = async () => {
         setRefreshing(true)
         try { await onRefreshStatus(true) } finally { setRefreshing(false) }
@@ -2052,11 +2174,44 @@ window.__ModuleLoader__.load({
         if (!Number.isInteger(cacheCount) || cacheCount < 8 || cacheCount > 2000) { setError(tr('缩略图缓存数量需为 8–2000 的整数。')); return }
         if (maxMB.trim() && (!Number.isFinite(Number(maxMB)) || Number(maxMB) <= 0)) { setError(tr('文件大小请输入正数（MB）。')); return }
         if (longEdge.trim() && (!/^\d+$/.test(longEdge.trim()) || Number(longEdge) < 1)) { setError(tr('请输入正整数。')); return }
+        const aiBatchSize = Number(aiBatchSizeText.trim())
+        if (!/^\d+$/.test(aiBatchSizeText.trim()) || !Number.isInteger(aiBatchSize) || aiBatchSize < 1 || aiBatchSize > AI_MAX_BATCH_SIZE) {
+          setError(tr('单次对比的图片数量必须为 1–600 的整数。')); return
+        }
+        const groupingTiers = {}
+        for (const meta of GROUPING_TIER_META) {
+          const row = tierInputs[meta.id]
+          const dText = row.dThreshold.trim()
+          const aText = row.aThreshold.trim()
+          const aspectText = row.aspectPercent.trim()
+          const correlationText = row.correlationThreshold.trim()
+          const dHash = Number(dText)
+          const aHash = Number(aText)
+          const aspectPercent = Number(aspectText)
+          const correlation = Number(correlationText)
+          if (!/^\d+$/.test(dText) || !Number.isInteger(dHash) || dHash < 0 || dHash > 64
+            || !/^\d+$/.test(aText) || !Number.isInteger(aHash) || aHash < 0 || aHash > 64) {
+            setError(tr('每个档位的 dHash、aHash 阈值必须为 0–64 的整数。')); return
+          }
+          if (!aspectText || !Number.isFinite(aspectPercent) || aspectPercent < 0 || aspectPercent > 100) {
+            setError(tr('每个档位的宽高比容差必须为 0–100 的百分数。')); return
+          }
+          if (!correlationText || !Number.isFinite(correlation) || correlation < 0 || correlation > 1) {
+            setError(tr('每个档位的相关系数下限必须为 0–1 的数值。')); return
+          }
+          groupingTiers[meta.id] = {
+            dThreshold: dHash,
+            aThreshold: aHash,
+            aspectTolerance: Number((aspectPercent / 100).toFixed(6)),
+            correlationThreshold: Number(correlation.toFixed(4)),
+          }
+        }
         onSave({
           previewEdge: [512, 768, 1024, 1280].includes(edge) ? edge : 1280,
           previewWorkers: previewThreads, hqWorkers: hqThreads,
           previewCacheSize: cacheCount, loadAllThumbnails: loadAll,
           exportFormat: format, exportMaxMB: maxMB.trim(), exportLongEdge: longEdge.trim(),
+          groupingTiers, aiBatchSize,
         })
       }
       return h(Modal, {
@@ -2088,7 +2243,17 @@ window.__ModuleLoader__.load({
               h('input', { type: 'checkbox', checked: loadAll, onChange: (event) => setLoadAll(event.target.checked) }),
               tr('打开文件夹后加载全部缩略图'))),
           h('div', { className: 'pc-hint' }, tr('适合小文件夹或希望滚动时不再解码的场景；会保留全部缩略图到内存。')),
-          h('div', { className: 'pc-hint' }, tr('默认 80；超出后优先淘汰离可视区域最远的缩略图。') + ' ' + tr('完整画质缓存最多保留 3 张。'))),
+          h('div', { className: 'pc-hint' }, tr('默认缩略图缓存数量；超出后优先淘汰离可视区域最远的缩略图。') + ' ' + tr('完整画质缓存最多保留 3 张。'))),
+        h('div', { className: 'pc-section' },
+          h('div', { className: 'pc-section-title' }, tr('自动选片')),
+          h('label', { className: 'pc-field', style: { maxWidth: '240px' } },
+            h('span', { className: 'pc-label' }, tr('单次对比的图片数量')),
+            h('input', {
+              className: 'pc-input', type: 'number', inputMode: 'numeric', min: 1, max: AI_MAX_BATCH_SIZE, step: 1,
+              value: aiBatchSizeText, 'aria-label': tr('单次对比的图片数量'),
+              onChange: (event) => setAiBatchSizeText(event.target.value),
+            })),
+          h('div', { className: 'pc-hint' }, tr('自动选片会直接使用这里的“单次对比的图片数量”，该设置只在全局设置中显示和修改。'))),
         h('div', { className: 'pc-row' },
           h('label', { className: 'pc-field', style: { flex: '1 1 140px' } },
             h('span', { className: 'pc-label' }, tr('默认导出格式')),
@@ -2100,6 +2265,46 @@ window.__ModuleLoader__.load({
           h('label', { className: 'pc-field', style: { flex: '1 1 150px' } },
             h('span', { className: 'pc-label' }, tr('默认长边像素（批量导出）')),
             h('input', { className: 'pc-input', value: longEdge, inputMode: 'numeric', onChange: (event) => setLongEdge(event.target.value), placeholder: tr('留空表示不调整分辨率。'), 'aria-label': tr('默认长边像素（批量导出）') }))),
+        h('div', { className: 'pc-section' },
+          h('div', { className: 'pc-section-title' }, tr('相似图片分组档位')),
+          h('div', { className: 'pc-hint' }, tr('严格档最严格，宽松档最宽松；dHash/aHash 阈值越大、宽高比容差越大、相关系数下限越低，越容易分到同组。')),
+          h('div', { className: 'pc-tier-settings' },
+            GROUPING_TIER_META.map((meta) => h('div', { className: 'pc-tier-setting', key: meta.id },
+              h('div', { className: 'pc-tier-setting-title' }, tr(meta.label)),
+              h('div', { className: 'pc-tier-fields' },
+                h('label', { className: 'pc-field', title: tr(GROUPING_PARAM_HELP.dThreshold) },
+                  h('span', { className: 'pc-label' }, tr('dHash 阈值')),
+                  h('input', {
+                    className: 'pc-input', type: 'number', inputMode: 'numeric', min: 0, max: 64, step: 1,
+                    value: tierInputs[meta.id].dThreshold, 'aria-label': tr(meta.label) + ' ' + tr('dHash 阈值'),
+                    title: tr(GROUPING_PARAM_HELP.dThreshold),
+                    onChange: (event) => updateTierInput(meta.id, 'dThreshold', event.target.value),
+                  })),
+                h('label', { className: 'pc-field', title: tr(GROUPING_PARAM_HELP.aThreshold) },
+                  h('span', { className: 'pc-label' }, tr('aHash 阈值')),
+                  h('input', {
+                    className: 'pc-input', type: 'number', inputMode: 'numeric', min: 0, max: 64, step: 1,
+                    value: tierInputs[meta.id].aThreshold, 'aria-label': tr(meta.label) + ' ' + tr('aHash 阈值'),
+                    title: tr(GROUPING_PARAM_HELP.aThreshold),
+                    onChange: (event) => updateTierInput(meta.id, 'aThreshold', event.target.value),
+                  })),
+                h('label', { className: 'pc-field', title: tr(GROUPING_PARAM_HELP.aspectTolerance) },
+                  h('span', { className: 'pc-label' }, tr('宽高比容差 (%)')),
+                  h('input', {
+                    className: 'pc-input', type: 'number', inputMode: 'decimal', min: 0, max: 100, step: 0.1,
+                    value: tierInputs[meta.id].aspectPercent, 'aria-label': tr(meta.label) + ' ' + tr('宽高比容差 (%)'),
+                    title: tr(GROUPING_PARAM_HELP.aspectTolerance),
+                    onChange: (event) => updateTierInput(meta.id, 'aspectPercent', event.target.value),
+                  })),
+                h('label', { className: 'pc-field', title: tr(GROUPING_PARAM_HELP.correlationThreshold) },
+                  h('span', { className: 'pc-label' }, tr('相关系数下限')),
+                  h('input', {
+                    className: 'pc-input', type: 'number', inputMode: 'decimal', min: 0, max: 1, step: 0.01,
+                    value: tierInputs[meta.id].correlationThreshold, 'aria-label': tr(meta.label) + ' ' + tr('相关系数下限'),
+                    title: tr(GROUPING_PARAM_HELP.correlationThreshold),
+                    onChange: (event) => updateTierInput(meta.id, 'correlationThreshold', event.target.value),
+                  })))))),
+          h('div', { className: 'pc-hint' }, tr('数值调整后，下次点击“重新分组”时生效。'))),
         h('div', { className: 'pc-section' },
           h('div', { className: 'pc-section-title' }, tr('图像服务')),
           !status ? h('div', { className: 'pc-hint' }, tr('正在处理…')) : !status.ok ? h('div', { className: 'pc-error', role: 'alert' }, status.error || tr('未找到 Python 或 Pillow。请安装 Python 3.10+ 与 Pillow，或在插件配置里设置 pythonPath。')) : h(React.Fragment, null,
@@ -2277,11 +2482,12 @@ window.__ModuleLoader__.load({
         error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null))
     }
 
-    function AiSelectionDialog({ images, groups, onClose, onStart }) {
+    function AiSelectionDialog({ images, groups, selectedNames = [], defaultBatchSize = AI_DEFAULT_BATCH_SIZE, onClose, onStart }) {
+      const configuredBatchSize = Number.isInteger(defaultBatchSize) && defaultBatchSize >= 1 && defaultBatchSize <= AI_MAX_BATCH_SIZE
+        ? defaultBatchSize : AI_DEFAULT_BATCH_SIZE
       const initialPlan = useMemo(() => aiSelectionPlan(images, groups, {
-        batchSize: AI_DEFAULT_BATCH_SIZE, includeSameName: false,
-      }), [images, groups])
-      const [batchText, setBatchText] = useState(String(AI_DEFAULT_BATCH_SIZE))
+        batchSize: configuredBatchSize, includeSameName: false, selectedNames,
+      }), [images, groups, configuredBatchSize, selectedNames])
       const [pickText, setPickText] = useState(String(initialPlan.defaultPickCount || 1))
       const [includeSameName, setIncludeSameName] = useState(false)
       const [useHdImages, setUseHdImages] = useState(false)
@@ -2291,32 +2497,27 @@ window.__ModuleLoader__.load({
         const timer = setInterval(() => setClockTick((value) => value + 1), 30000)
         return () => clearInterval(timer)
       }, [])
-      const batchNumber = Number(batchText)
-      const batchValid = /^\d+$/.test(batchText.trim()) && Number.isInteger(batchNumber) && batchNumber >= 1 && batchNumber <= AI_MAX_BATCH_SIZE
       const plan = aiSelectionPlan(images, groups, {
-        batchSize: batchValid ? batchNumber : AI_DEFAULT_BATCH_SIZE, includeSameName,
+        batchSize: configuredBatchSize, includeSameName, selectedNames,
       })
       const pickNumber = Number(pickText)
       const pickInteger = /^\d+$/.test(pickText.trim()) && Number.isInteger(pickNumber) && pickNumber >= 1
       let validation = ''
-      if (!batchValid) validation = tr('单次对比的图片数量必须为 1–600 的整数。')
-      else if (!pickInteger) validation = tr('需要选中的图片数量必须为正整数。')
-      else if (pickNumber > plan.total) validation = tr('需要选中的图片数量不能超过候选图片数量（{total} 张）。', { total: plan.total })
+      if (!pickInteger) validation = tr('需要选中的图片数量（默认为选中组数）必须为正整数。')
       else if (plan.total === 0) validation = tr('没有可提交给 AI 的图片。')
-      const hasGroups = Array.isArray(groups) && groups.length > 0
+      else if (pickNumber > plan.total) validation = tr('需要选中的图片数量（默认为选中组数）不能超过候选图片数量（{total} 张）。', { total: plan.total })
       const cost = aiSelectionCost(useHdImages, plan.total, new Date())
       const warnings = []
-      if (!hasGroups) warnings.push(tr('使用分组筛选以提升精准度'))
+      if (!plan.grouped) warnings.push(tr('使用分组筛选以提升精准度'))
       if (includeSameName) warnings.push(tr('排除同名图片以降低开销'))
       if (useHdImages) warnings.push(tr('使用低清图片以降低开销'))
       const start = async () => {
         if (validation || busy) return
         setBusy(true)
         try {
-          const ok = await onStart({
-            batchSize: batchNumber, pickCount: pickNumber,
-            includeSameName, useHdImages,
-          })
+          const payload = { batchSize: configuredBatchSize, pickCount: pickNumber, includeSameName, useHdImages }
+          if (plan.selectedOnly) payload.files = plan.names
+          const ok = await onStart(payload)
           if (ok) onClose()
         } finally { setBusy(false) }
       }
@@ -2329,21 +2530,16 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: 'pc-form' },
         h('div', { className: 'pc-hint' }, tr('使用 DeepSeek Flash 对图片进行比较，并根据模型评分自动勾选最佳图片。')),
-        h('div', { className: 'pc-row' },
-          h('label', { className: 'pc-field', style: { flex: '1 1 190px' } },
-            h('span', { className: 'pc-label' }, tr('单次对比的图片数量')),
-            h('input', {
-              className: 'pc-input', type: 'number', min: 1, max: AI_MAX_BATCH_SIZE, step: 1,
-              value: batchText, 'aria-label': tr('单次对比的图片数量'),
-              onChange: (event) => setBatchText(event.target.value),
-            })),
-          h('label', { className: 'pc-field', style: { flex: '1 1 190px' } },
-            h('span', { className: 'pc-label' }, tr('需要选中的图片数量')),
-            h('input', {
-              className: 'pc-input', type: 'number', min: 1, max: Math.max(1, plan.total), step: 1,
-              value: pickText, 'aria-label': tr('需要选中的图片数量'),
-              onChange: (event) => setPickText(event.target.value),
-            }))),
+        h('div', { className: 'pc-hint' }, plan.selectedOnly
+          ? tr('已选择图片：本次仅使用选中的 {input} 张图片参与自动选片（同名筛选后候选 {count} 张）。', { input: plan.inputCount, count: plan.total })
+          : tr('未选择图片：本次使用当前文件夹的全部图片参与自动选片（同名筛选后候选 {count} 张）。', { count: plan.total })),
+        h('label', { className: 'pc-field', style: { maxWidth: '360px' } },
+          h('span', { className: 'pc-label' }, tr('需要选中的图片数量（默认为选中组数）')),
+          h('input', {
+            className: 'pc-input', type: 'number', min: 1, max: Math.max(1, plan.total), step: 1,
+            value: pickText, 'aria-label': tr('需要选中的图片数量（默认为选中组数）'),
+            onChange: (event) => setPickText(event.target.value),
+          })),
         h('div', { className: 'pc-hint' }, tr('已有分组时按分组边界逐组提交，不会跨组凑满数量；单组超过上限时在本组内分批。')),
         h('div', { className: 'pc-hint' }, tr('候选 {count} 张 · 共 {batches} 批。', { count: plan.total, batches: plan.batches.length })),
         h('label', { className: 'pc-checkbox' },
@@ -2403,7 +2599,7 @@ window.__ModuleLoader__.load({
       const done = Math.max(0, Math.min(total || Number(job.progress) || 0, Number(job.progress) || 0))
       const percent = total > 0 ? Math.round(clamp(done / total, 0, 1) * 100) : null
       const cancelling = job.cancelling === true
-      const message = cancelling ? tr('正在取消…') : (job.message || tr('正在读取并计算图片指纹…'))
+      const message = cancelling ? tr('正在取消…') : (job.message || tr('正在读取并预处理图片…'))
       return h(Modal, {
         title: tr('正在分析相似图片'), onClose, width: 580,
         footer: h(React.Fragment, null,
@@ -2412,7 +2608,7 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: 'pc-form' },
         h('div', { className: 'pc-cover-warning' }, icon('info', 16), h('span', null,
-          tr('将对需要分析的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。', { total: total || job.total || 0 }))),
+          tr('将对当前文件夹的全部 {total} 张图片重新读取并预处理：转为灰度、保持宽高比缩放，按 2%–98% 分位裁剪高光与阴影，再做零均值、单位标准差归一化，最后比较 dHash、aHash 与标准化灰度缩略图的相关系数。重新分组会替换已有分组（包括手动调整）；对比在后台线程中进行，请稍候。', { total: total || job.total || 0 }))),
         h('div', { className: 'pc-group-progress' },
           h('div', {
             className: 'pc-progress' + (total > 0 ? '' : ' indeterminate'), role: 'progressbar',
@@ -2422,6 +2618,45 @@ window.__ModuleLoader__.load({
             h('span', null, message),
             h('span', null, total > 0 ? tr('{done} / {total} · {percent}%', { done, total, percent }) : tr('正在准备…')))),
         h('div', { className: 'pc-hint' }, tr('完成后会按组显示横线与分组复选框，并重新加载已选中的图片。'))))
+    }
+
+    function GroupingDialog({ imageCount, savedGroupCount, selectedTier, tiers, onClose, onUseSaved, onRegroup, onOpenSettings }) {
+      const normalizedTiers = normalizeGroupingTiers(tiers)
+      const [tierId, setTierId] = useState(() => validGroupingTier(selectedTier))
+      const selectedMeta = GROUPING_TIER_META.find((meta) => meta.id === tierId) || GROUPING_TIER_META[1]
+      const hasSaved = savedGroupCount > 0
+      return h(Modal, {
+        title: tr('相似图片分组'), onClose, width: 720,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', disabled: !hasSaved, onClick: onUseSaved }, icon('refresh', 14), tr('使用上次分组')),
+          h('button', { type: 'button', className: 'pc-btn primary', disabled: imageCount === 0, onClick: () => onRegroup(tierId) }, icon('group', 14), tr('重新分组'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('选择相似度档位')),
+          h('div', { className: 'pc-tier-grid', role: 'group', 'aria-label': tr('选择相似度档位') },
+            GROUPING_TIER_META.map((meta) => {
+              const selected = tierId === meta.id
+              const params = normalizedTiers[meta.id]
+              return h('button', {
+                key: meta.id, type: 'button', className: 'pc-tier-option' + (selected ? ' is-selected' : ''),
+                'aria-pressed': selected, onClick: () => setTierId(meta.id),
+              },
+              h('span', { className: 'pc-tier-option-title' }, selected ? icon('check', 14) : null, tr(meta.label)),
+              h('span', { className: 'pc-tier-option-meta' }, tr('dHash ≤{d} · aHash ≤{a} · 宽高比容差 ≤{aspect} · 相关系数 ≥{corr}', {
+                d: params.dThreshold, a: params.aThreshold,
+                aspect: formatTierNumber(params.aspectTolerance * 100) + '%',
+                corr: formatTierNumber(params.correlationThreshold),
+              })))
+            }))),
+        h('div', { className: 'pc-row', style: { justifyContent: 'flex-end' } },
+          h('button', { type: 'button', className: 'pc-btn small', onClick: onOpenSettings }, icon('settings', 14), tr('调整档位参数…'))),
+        h('div', { className: 'pc-hint' }, hasSaved
+          ? tr('上次分组：{count} 组。直接读取已有结果，不会重新计算。', { count: savedGroupCount })
+          : tr('当前文件夹还没有已保存的分组结果。')),
+        h('div', { className: 'pc-cover-warning' }, tr('将对当前文件夹的全部 {count} 张图片按“{tier}”重新计算；已有分组（包括手动调整）会被替换。', {
+          count: imageCount, tier: tr(selectedMeta.label),
+        }))))
     }
 
     function OutcomeModal({ outcome, onClose, onOpenFolder, onReveal }) {
@@ -2924,11 +3159,9 @@ window.__ModuleLoader__.load({
       const applyGroupingResult = useCallback((result) => {
         const base = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
         if (!base.length) return
-        const existing = normalizeGroupsForImages(similarGroupsRef.current, base)
         const incoming = normalizeGroupsForImages(result.groups, base)
-        const combined = normalizeGroupsForImages(existing.concat(incoming), base)
         const selectedNames = selectedRef.current
-        const loaded = commitGroups(combined, true)
+        const loaded = commitGroups(incoming, true)
         const firstSelected = loaded.images.find((item) => selectedNames.has(item.name))
         pendingGroupFocusRef.current = firstSelected ? { name: firstSelected.name } : { top: 0 }
         resetLayoutForGrouping()
@@ -2940,20 +3173,18 @@ window.__ModuleLoader__.load({
         notify(tr('相似图片分组完成：共 {count} 组。', { count: loaded.groups.length }), 'info')
       }, [commitGroups, loader, notify, persistGroups, resetLayoutForGrouping])
 
-      const startGrouping = useCallback(async () => {
+      const startGrouping = useCallback(async (tierId = 'standard') => {
         const allImages = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
         if (allImages.length === 0) { notify(tr('请先打开包含图片的文件夹。'), 'info'); return }
         if (jobRef.current || startingJobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
-        const groupedNames = new Set(similarGroupsRef.current.flat())
-        const ungroupedNames = allImages.filter((item) => !groupedNames.has(item.name)).map((item) => item.name)
-        const onlyUngrouped = similarGroupsRef.current.length > 0
-        if (onlyUngrouped && ungroupedNames.length === 0) return
-        const payload = { folder: folderRef.current, total: onlyUngrouped ? ungroupedNames.length : allImages.length }
-        if (onlyUngrouped) payload.files = ungroupedNames
+        const id = validGroupingTier(tierId)
+        const params = normalizeGroupingTiers(prefsRef.current.groupingTiers)[id]
+        updatePrefs({ groupingTier: id })
+        const payload = { folder: folderRef.current, total: allImages.length, ...params }
         setGroupingOpen(true)
         const ok = await startJob('grouping', payload)
         if (!ok) setGroupingOpen(false)
-      }, [notify, startJob])
+      }, [notify, startJob, updatePrefs])
 
       const cancelGroupView = useCallback(() => {
         const plain = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
@@ -2997,9 +3228,10 @@ window.__ModuleLoader__.load({
           .map((names) => names.filter((name) => !selectedSet.has(name)))
           .filter((names) => names.length > 0)
         applyManualGroups(remaining.concat([selectedNames]), selectedNames[0])
+        clearSelection()
         setGroupAssignMode(false)
         notify(tr('已创建新分组（{count} 张）。', { count: selectedNames.length }), 'info')
-      }, [applyManualGroups, notify])
+      }, [applyManualGroups, clearSelection, notify])
 
       const assignSelectionToGroup = useCallback((groupIndex) => {
         const selectedSet = selectedRef.current
@@ -3012,9 +3244,10 @@ window.__ModuleLoader__.load({
         next[groupIndex] = Array.from(new Set([...(next[groupIndex] || []), ...selectedNames]))
         const compact = next.filter((names) => names.length > 0)
         applyManualGroups(compact, selectedNames[0])
+        clearSelection()
         setGroupAssignMode(false)
         notify(tr('已将 {count} 张图片移到目标组。', { count: selectedNames.length }), 'info')
-      }, [applyManualGroups, notify])
+      }, [applyManualGroups, clearSelection, notify])
 
       useEffect(() => {
         if (selected.size === 0 && groupAssignMode) setGroupAssignMode(false)
@@ -3464,18 +3697,11 @@ window.__ModuleLoader__.load({
       const allImagesGrouped = images.length > 0 && hasSavedGroups && ungroupedNames.length === 0
       const groupedView = groupsVisible && hasSavedGroups
       const canEditGroups = groupedView && allImagesGrouped && selected.size > 0 && job === null && !loadingFolder
-      const groupingAction = groupedView
-        ? (allImagesGrouped ? 'cancel' : 'group')
-        : (allImagesGrouped ? 'show' : 'group')
       const groupingDisabled = images.length === 0 || job !== null || loadingFolder
-      const groupingButtonLabel = groupingAction === 'cancel' ? tr('取消相似分组') : groupingAction === 'show' ? tr('显示分组') : tr('相似分组')
-      const groupingButtonTitle = groupingAction === 'cancel'
-        ? tr('取消分组显示；分组记录仍保留在 similar_group_image.json 中')
-        : groupingAction === 'show'
-          ? tr('读取 similar_group_image.json 并按保存的分组显示')
-          : hasSavedGroups
-            ? tr('仅对未分组的图片计算指纹：{count} 张', { count: ungroupedNames.length })
-            : tr('按 dHash/aHash 指纹将相似图片分组（会重新读取全部图片，可能较慢）')
+      const groupingButtonLabel = groupedView ? tr('关闭分组') : tr('相似图片分组…')
+      const groupingButtonTitle = groupedView
+        ? tr('关闭当前分组视图；分组记录仍保留在 similar_group_image.json 中')
+        : tr('打开相似图片分组对话框，可使用上次分组或重新分组')
       const metrics = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX, placeholderSection)
       const fullQualityMode = metrics.cols === 1
       const layoutOverscan = Math.max(120, metrics.tile * 2)
@@ -3639,9 +3865,8 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button', className: 'pc-btn small', title: groupingButtonTitle, disabled: groupingDisabled,
               onClick: () => {
-                if (groupingAction === 'cancel') cancelGroupView()
-                else if (groupingAction === 'show') { void showSavedGroups() }
-                else { void startGrouping() }
+                if (groupedView) cancelGroupView()
+                else setModal({ type: 'grouping' })
               },
             }, icon('group', 14), groupingButtonLabel),
             h('button', {
@@ -3694,6 +3919,16 @@ window.__ModuleLoader__.load({
         prefs, status, onClose: () => setModal(null),
         onSave: (patch) => { updatePrefs(patch); setModal(null) },
         onRefreshStatus: refreshStatus,
+      }) : null,
+      modal && modal.type === 'grouping' ? h(GroupingDialog, {
+        imageCount: plainImagesRef.current.length ? plainImagesRef.current.length : images.length,
+        savedGroupCount: similarGroups.length,
+        selectedTier: prefs.groupingTier,
+        tiers: prefs.groupingTiers,
+        onClose: () => setModal(null),
+        onUseSaved: async () => { setModal(null); await showSavedGroups() },
+        onRegroup: async (tierId) => { setModal(null); await startGrouping(tierId) },
+        onOpenSettings: () => setModal({ type: 'settings' }),
       }) : null,
       modal && modal.type === 'target' ? h(TargetFolderDialog, {
         operation: modal.operation, files: modal.files, initial: modal.initial, sourceFolder: folderRef.current,
@@ -3749,6 +3984,8 @@ window.__ModuleLoader__.load({
       modal && modal.type === 'ai-selection' ? h(AiSelectionDialog, {
         images: plainImagesRef.current.length ? plainImagesRef.current : images,
         groups: similarGroups,
+        selectedNames: Array.from(selected),
+        defaultBatchSize: prefs.aiBatchSize,
         onClose: () => setModal(null),
         onStart: async (config) => {
           setAiProgressOpen(true)
@@ -3802,13 +4039,14 @@ window.__ModuleLoader__.load({
       __i18n: { EN, ZH },
       __components: {
         ViewAndSelectorPage, Modal, Tile, SingleExportDialog, SettingsDialog,
-        TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, OutcomeModal,
+        TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, AiSelectionDialog, GroupingDialog, OutcomeModal,
       },
       __loader: { ImageLoadController },
       __helpers: {
         wheelScrollDelta, tileMetrics, formatPercent, buildGridLayout, layoutHitTest,
         collectVisibleTiles, collectVisibleHeaders, layoutImageRows, groupedWheelScrollTop,
         aiSelectionPeriod, aiSelectionCost, aiSelectionPlan, formatAiMoney,
+        normalizeGroupingTier, normalizeGroupingTiers, validGroupingTier,
       },
     }
 

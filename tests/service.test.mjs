@@ -232,12 +232,14 @@ test('grouping job hashes real images in Python and returns groups plus per-file
     await copyFile(icon, path.join(folder, 'icon.jpg'))
     await copyFile(icon, path.join(folder, 'icon-copy.jpg'))
     const service = new ViewAndSelectorService()
-    const job = service.startGroupingJob({ folder, total: 4 })
+    const parameters = { dThreshold: 4, aThreshold: 6, aspectTolerance: 0.02, correlationThreshold: 0.92 }
+    const job = service.startGroupingJob({ folder, total: 4, ...parameters })
     const finished = await service.waitForJob(job.id)
     assert.equal(finished.status, 'done')
     assert.equal(finished.result.kind, 'grouping')
     assert.equal(finished.result.total, 4)
     assert.equal(finished.result.count, finished.result.groups.length)
+    for (const [key, value] of Object.entries(parameters)) assert.equal(finished.result[key], value)
     const flattened = finished.result.groups.flat()
     assert.equal(flattened.length, 4)
     const groupOf = (name) => finished.result.groups.findIndex((group) => group.includes(name))
@@ -245,6 +247,18 @@ test('grouping job hashes real images in Python and returns groups plus per-file
     assert.notEqual(groupOf('icon.jpg'), groupOf('a.png'))
     assert.deepEqual(finished.result.failed.map((item) => item.name).sort(), ['B.JPG', 'a.png'])
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('grouping validates tier parameters before creating a job', () => {
+  const service = new ViewAndSelectorService()
+  for (const [parameters, message] of [
+    [{ dThreshold: 65 }, /dHash 阈值/],
+    [{ aThreshold: -1 }, /aHash 阈值/],
+    [{ aspectTolerance: 1.1 }, /宽高比容差/],
+    [{ correlationThreshold: Number.NaN }, /相关系数下限/],
+  ]) {
+    assert.throws(() => service.startGroupingJob({ folder: 'X:/unused', total: 1, ...parameters }), message)
+  }
 })
 
 test('grouping file persists, reads with the folder, and regrouping can be limited to ungrouped files', async () => {
@@ -278,6 +292,10 @@ test('grouping file persists, reads with the folder, and regrouping can be limit
     assert.equal(finished.status, 'done')
     assert.equal(finished.result.total, 1)
     assert.deepEqual(finished.result.groups, [['icon-new.jpg']])
+    assert.deepEqual({
+      dThreshold: finished.result.dThreshold, aThreshold: finished.result.aThreshold,
+      aspectTolerance: finished.result.aspectTolerance, correlationThreshold: finished.result.correlationThreshold,
+    }, { dThreshold: 25, aThreshold: 30, aspectTolerance: 0.10, correlationThreshold: 0.50 })
     await service.saveGrouping(folder, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
     const third = await service.listFolder(folder)
     assert.deepEqual(third.grouping.groups, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
@@ -316,6 +334,40 @@ test('AI selection plans group-bounded batches, splits oversized groups in place
   const included = buildAiSelectionPlan(same, [['DSC07829.ARW', 'DSC07829.jpg']], { includeSameName: true })
   assert.deepEqual(included.names, same)
   assert.equal(included.total, same.length)
+})
+
+test('AI selection scopes candidates to selected images and defaults pick count to selected groups', () => {
+  const groups = Array.from({ length: 13 }, (_, groupIndex) => [
+    `g${String(groupIndex + 1).padStart(2, '0')}_a.jpg`,
+    `g${String(groupIndex + 1).padStart(2, '0')}_b.jpg`,
+  ])
+  const images = groups.flat()
+  const selectedNames = groups.slice(0, 10).flat()
+  const selected = buildAiSelectionPlan(images, groups, { batchSize: 6, selectedNames })
+  assert.equal(selected.selectedOnly, true)
+  assert.equal(selected.inputCount, 20)
+  assert.equal(selected.total, 20)
+  assert.equal(selected.groupsCount, 10, 'only the 10 selected groups are represented')
+  assert.equal(selected.defaultPickCount, 10, 'default pick count follows selected groups, not all 13 groups')
+  assert.deepEqual(selected.names, selectedNames)
+  assert.ok(selected.batches.every((batch) => batch.names.every((name) => selectedNames.includes(name))))
+  assert.equal(selected.batches.flatMap((batch) => batch.names).length, selectedNames.length)
+
+  const oneGroup = buildAiSelectionPlan(images, groups, { selectedNames: [groups[3][1]] })
+  assert.equal(oneGroup.groupsCount, 1)
+  assert.equal(oneGroup.defaultPickCount, 1)
+  assert.deepEqual(oneGroup.names, [groups[3][1]])
+
+  const allImages = buildAiSelectionPlan(images, groups, { batchSize: 6, selectedNames: [] })
+  assert.equal(allImages.selectedOnly, false)
+  assert.equal(allImages.total, 26)
+  assert.equal(allImages.groupsCount, 13)
+  assert.equal(allImages.defaultPickCount, 13)
+
+  const same = ['shot.ARW', 'shot.jpg', 'other.jpg']
+  const selectedRaw = buildAiSelectionPlan(same, [['shot.ARW', 'shot.jpg'], ['other.jpg']], { selectedNames: ['shot.ARW'] })
+  assert.deepEqual(selectedRaw.names, ['shot.ARW'], 'the unselected JPG must not join the upload')
+  assert.equal(selectedRaw.defaultPickCount, 1)
 })
 
 test('AI ranking parser accepts fenced JSON and falls back to filename order when needed', () => {
@@ -378,6 +430,66 @@ test('AI selection job submits group-bounded batches, updates progress after eac
     assert.equal(finished.total, 5)
     assert.equal(finished.progress, 5)
     assert.equal(finished.result.selected.length, 2)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('AI selection uploads only the selected images and uses their represented group count by default', async () => {
+  const { root } = await fixture()
+  try {
+    const icon = path.resolve('icon.jpg')
+    const aiFolder = path.join(root, 'ai-selected')
+    await mkdir(aiFolder)
+    const groups = Array.from({ length: 4 }, (_, groupIndex) => {
+      const prefix = `set${groupIndex + 1}_`
+      return [`${prefix}a.jpg`, `${prefix}b.jpg`]
+    })
+    for (const name of groups.flat()) await copyFile(icon, path.join(aiFolder, name))
+    const selectedFiles = [groups[0][0], groups[0][1], groups[1][0], groups[2][1]]
+    const calls = []
+    const service = new ViewAndSelectorService({
+      aiRequest: async ({ images }) => {
+        const uploaded = images.map((image) => image.name)
+        calls.push(uploaded)
+        return {
+          text: JSON.stringify({ ranking: uploaded.map((name, index) => ({ name, score: 90 - index })) }),
+          usage: { inputTokens: uploaded.length * 10, outputTokens: uploaded.length },
+        }
+      },
+    })
+    const plan = await service.prepareAiSelection({
+      folder: aiFolder, groups, files: selectedFiles, batchSize: 50, includeSameName: false, useHdImages: false,
+    })
+    assert.equal(plan.selectedOnly, true)
+    assert.equal(plan.inputCount, selectedFiles.length)
+    assert.equal(plan.total, selectedFiles.length)
+    assert.equal(plan.groupsCount, 3, 'the four selected files cover three groups')
+    assert.equal(plan.defaultPickCount, 3)
+    assert.equal(plan.pickCount, 3, 'the default pick count follows the selected groups')
+    assert.deepEqual(plan.names, selectedFiles)
+    assert.deepEqual(plan.batches.flatMap((batch) => batch.names), selectedFiles)
+
+    const result = await service.runAiSelection(plan, { signal: new AbortController().signal, progress() {} })
+    assert.deepEqual(calls.flat(), selectedFiles)
+    assert.ok(calls.flat().every((name) => selectedFiles.includes(name)), 'no unselected image may reach DeepSeek Flash')
+    assert.equal(result.selectedOnly, true)
+    assert.equal(result.groupsCount, 3)
+    assert.equal(result.requested, 3)
+    assert.equal(result.total, selectedFiles.length)
+    assert.deepEqual(result.selected, [selectedFiles[0], selectedFiles[2], selectedFiles[3]])
+
+    const job = await service.startAiSelectionJob({ folder: aiFolder, groups, files: selectedFiles, batchSize: 2 })
+    const finished = await service.waitForJob(job.id)
+    assert.equal(finished.status, 'done')
+    assert.equal(finished.result.selectedOnly, true)
+    assert.equal(finished.result.total, selectedFiles.length)
+    assert.deepEqual(calls.slice(-3), [selectedFiles.slice(0, 2), [selectedFiles[2]], [selectedFiles[3]]])
+    assert.ok(calls.slice(-3).flat().every((name) => selectedFiles.includes(name)))
+
+    const allPlan = await service.prepareAiSelection({ folder: aiFolder, groups, files: [], batchSize: 50 })
+    assert.equal(allPlan.selectedOnly, false)
+    assert.equal(allPlan.total, 8)
+    assert.equal(allPlan.defaultPickCount, 4)
+    await assert.rejects(() => service.prepareAiSelection({ folder: aiFolder, groups, files: ['missing.jpg'] }), /不存在/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

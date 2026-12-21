@@ -369,6 +369,39 @@ test('AI selection planning keeps groups as hard boundaries and never fills spar
   assert.equal(aiSelectionPlan(['a.png', 'b.png'], [], {}).defaultPickCount, 2)
 })
 
+test('AI selection with selected images only plans those images and defaults to their represented group count', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { aiSelectionPlan } = definition.factory(() => fakeReact).__helpers
+  const groups = Array.from({ length: 13 }, (_, groupIndex) => [
+    `g${String(groupIndex + 1).padStart(2, '0')}_a.jpg`,
+    `g${String(groupIndex + 1).padStart(2, '0')}_b.jpg`,
+  ])
+  const images = groups.flat()
+  const selectedNames = groups.slice(0, 10).flatMap((group, groupIndex) => (groupIndex < 2 ? group : [group[0]]))
+  const plan = aiSelectionPlan(images, groups, { batchSize: 3, selectedNames, includeSameName: false })
+  assert.equal(plan.selectedOnly, true)
+  assert.equal(plan.inputCount, 12)
+  assert.equal(plan.total, 12)
+  assert.equal(plan.groupsCount, 10)
+  assert.equal(plan.defaultPickCount, 10, '10 represented groups out of 13 give a default pick count of 10')
+  assert.deepEqual(plan.names, selectedNames)
+  assert.deepEqual(plan.batches.flat(), selectedNames)
+  assert.ok(plan.batches.every((batch) => batch.length <= 3))
+  assert.equal(plan.batches.flat().filter((name) => selectedNames.includes(name)).length, selectedNames.length)
+  assert.ok(plan.batches.flat().every((name) => selectedNames.includes(name)), 'unselected images must never be batched')
+
+  const oneGroup = aiSelectionPlan(images, groups, { batchSize: 3, selectedNames: [groups[4][0]] })
+  assert.equal(oneGroup.groupsCount, 1)
+  assert.equal(oneGroup.defaultPickCount, 1)
+  assert.deepEqual(oneGroup.names, [groups[4][0]])
+
+  const allImages = aiSelectionPlan(images, groups, { batchSize: 3, selectedNames: [], includeSameName: false })
+  assert.equal(allImages.selectedOnly, false)
+  assert.equal(allImages.total, 26)
+  assert.equal(allImages.groupsCount, 13)
+  assert.equal(allImages.defaultPickCount, 13)
+})
+
 test('AI selection same-name filtering keeps a JPG/PNG representative by default and includes every variant when enabled', () => {
   const { definition, fakeReact } = loadFactory()
   const { aiSelectionPlan } = definition.factory(() => fakeReact).__helpers
@@ -381,6 +414,9 @@ test('AI selection same-name filtering keeps a JPG/PNG representative by default
   const included = aiSelectionPlan(names, groups, { batchSize: 50, includeSameName: true })
   assert.deepEqual(included.names, names)
   assert.equal(included.total, names.length)
+  const selectedRaw = aiSelectionPlan(names, groups, { batchSize: 50, includeSameName: false, selectedNames: ['DSC07829.ARW'] })
+  assert.deepEqual(selectedRaw.names, ['DSC07829.ARW'], 'an unselected same-name JPG must not replace or join the selected RAW')
+  assert.equal(selectedRaw.defaultPickCount, 1)
 })
 
 test('AI cost estimate follows the selected quality and Beijing-time peak window', () => {
@@ -408,4 +444,250 @@ test('AI cost estimate follows the selected quality and Beijing-time peak window
   assert.equal(formatAiMoney(750000), '0.75')
   assert.equal(formatAiMoney(30000), '0.03')
   assert.equal(formatAiMoney(300), '0.0003')
+})
+
+test('manual group moves clear the moved selection after regrouping', () => {
+  for (const callback of ['createGroupFromSelection', 'assignSelectionToGroup']) {
+    const start = source.indexOf(`const ${callback} = useCallback(`)
+    assert.ok(start >= 0, `${callback} should exist`)
+    const end = source.indexOf('\n      }, [', start)
+    assert.ok(end > start, `${callback} should end with a dependency list`)
+    const body = source.slice(start, end)
+    const regroupAt = body.indexOf('applyManualGroups(')
+    const clearAt = body.indexOf('clearSelection()')
+    assert.ok(regroupAt >= 0, `${callback} should regroup the selection`)
+    assert.ok(clearAt > regroupAt, `${callback} should clear the selection after regrouping`)
+    const deps = source.slice(end, source.indexOf(')', end) + 1)
+    assert.match(deps, /\bclearSelection\b/, `${callback} should depend on clearSelection`)
+  }
+})
+
+test('grouping tiers default to the requested strict, standard, and loose thresholds', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers, validGroupingTier } = definition.factory(() => fakeReact).__helpers
+  assert.deepEqual(normalizeGroupingTiers(undefined), {
+    strict: { dThreshold: 18, aThreshold: 22, aspectTolerance: 0.06, correlationThreshold: 0.70 },
+    standard: { dThreshold: 25, aThreshold: 30, aspectTolerance: 0.10, correlationThreshold: 0.50 },
+    loose: { dThreshold: 35, aThreshold: 40, aspectTolerance: 0.16, correlationThreshold: 0.32 },
+  })
+  const customized = normalizeGroupingTiers({
+    strict: { dThreshold: 3, aThreshold: 70, aspectTolerance: 0.1, correlationThreshold: 1.5 },
+    loose: { dThreshold: -1, aThreshold: 14, aspectTolerance: -0.1, correlationThreshold: 0.5 },
+  })
+  assert.deepEqual(customized.strict, { dThreshold: 3, aThreshold: 22, aspectTolerance: 0.1, correlationThreshold: 0.70 })
+  assert.deepEqual(customized.loose, { dThreshold: 35, aThreshold: 14, aspectTolerance: 0.16, correlationThreshold: 0.5 })
+  assert.equal(validGroupingTier('strict'), 'strict')
+  assert.equal(validGroupingTier('unknown'), 'standard')
+  assert.equal(validGroupingTier('high'), 'strict', 'old preference ids are migrated')
+  assert.equal(normalizeGroupingTiers({ medium: { dThreshold: 9 } }).standard.dThreshold, 9, 'legacy tier keys are read')
+  const defaults = normalizeGroupingTiers(undefined)
+  for (const key of ['dThreshold', 'aThreshold', 'aspectTolerance']) {
+    assert.ok(defaults.strict[key] <= defaults.standard[key] && defaults.standard[key] <= defaults.loose[key])
+  }
+  assert.ok(defaults.strict.correlationThreshold >= defaults.standard.correlationThreshold
+    && defaults.standard.correlationThreshold >= defaults.loose.correlationThreshold)
+})
+
+test('grouping uses the unified dialog and sends the selected tier to full regrouping', () => {
+  assert.match(source, /tr\('相似图片分组…'\)/)
+  assert.match(source, /groupedView \? tr\('关闭分组'\)/)
+  assert.match(source, /tr\('使用上次分组'\)/)
+  assert.match(source, /tr\('重新分组'\)/)
+  assert.doesNotMatch(source, /tr\('按当前参数分组'\)/)
+  assert.doesNotMatch(source, /tr\('显示分组'\)/)
+  assert.doesNotMatch(source, /tr\('取消相似分组'\)/)
+  assert.match(source, /else setModal\(\{ type: 'grouping' \}\)/)
+  assert.match(source, /function GroupingDialog\(\{ imageCount, savedGroupCount/)
+  const startAt = source.indexOf('const startGrouping = useCallback(')
+  const endAt = source.indexOf('const cancelGroupView = useCallback(', startAt)
+  assert.ok(startAt >= 0 && endAt > startAt)
+  const startGrouping = source.slice(startAt, endAt)
+  assert.match(startGrouping, /normalizeGroupingTiers\(prefsRef\.current\.groupingTiers\)\[id\]/)
+  assert.match(startGrouping, /total: allImages\.length, \.\.\.params/)
+  assert.doesNotMatch(startGrouping, /onlyUngrouped|payload\.files/)
+})
+
+test('settings expose editable parameters for all three grouping tiers', () => {
+  const settingsAt = source.indexOf('function SettingsDialog(')
+  const nextAt = source.indexOf('function TargetFolderDialog(', settingsAt)
+  assert.ok(settingsAt >= 0 && nextAt > settingsAt)
+  const settings = source.slice(settingsAt, nextAt)
+  assert.match(settings, /tr\('相似图片分组档位'\)/)
+  assert.match(settings, /GROUPING_TIER_META\.map/)
+  assert.match(settings, /tr\('dHash 阈值'\)/)
+  assert.match(settings, /tr\('aHash 阈值'\)/)
+  assert.match(settings, /tr\('宽高比容差 \(%\)'\)/)
+  assert.match(settings, /tr\('相关系数下限'\)/)
+  assert.match(settings, /groupingTiers, aiBatchSize,/)
+  assert.match(settings, /title: tr\(GROUPING_PARAM_HELP\.dThreshold\)/)
+  assert.match(settings, /title: tr\(GROUPING_PARAM_HELP\.aThreshold\)/)
+  assert.match(settings, /title: tr\(GROUPING_PARAM_HELP\.aspectTolerance\)/)
+  assert.match(settings, /title: tr\(GROUPING_PARAM_HELP\.correlationThreshold\)/)
+})
+
+function renderComponent(componentName, props) {
+  const { definition, fakeReact } = loadFactory()
+  const states = []
+  let cursor = 0
+  fakeReact.createElement = (type, inputProps, ...children) => ({
+    type, props: { ...(inputProps || {}), children: children.length <= 1 ? children[0] : children },
+  })
+  fakeReact.useState = (initial) => {
+    const index = cursor
+    cursor += 1
+    if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
+    return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next }]
+  }
+  const exports = definition.factory(() => fakeReact)
+  assert.equal(typeof exports.__components[componentName], 'function')
+  return exports.__components[componentName](props)
+}
+
+function collectText(node, output = []) {
+  if (typeof node === 'string' || typeof node === 'number') output.push(String(node))
+  else if (Array.isArray(node)) for (const child of node) collectText(child, output)
+  else if (node && typeof node === 'object' && node.props) {
+    for (const [key, value] of Object.entries(node.props)) {
+      if (key !== 'children' && (key === 'title' || key === 'footer')) collectText(value, output)
+    }
+    collectText(node.props.children, output)
+  }
+  return output
+}
+
+function collectElements(node, output = []) {
+  if (Array.isArray(node)) for (const child of node) collectElements(child, output)
+  else if (node && typeof node === 'object' && node.props) {
+    output.push(node)
+    for (const value of Object.values(node.props)) collectElements(value, output)
+  }
+  return output
+}
+
+test('grouping dialog renders only the three concise tier options, saved-result choice, and full-regroup warning', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers } = definition.factory(() => fakeReact).__helpers
+  const tree = renderComponent('GroupingDialog', {
+    imageCount: 12, savedGroupCount: 3, selectedTier: 'loose', tiers: normalizeGroupingTiers(undefined),
+    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {},
+  })
+  const text = collectText(tree).join('\n')
+  assert.match(text, /Strict/)
+  assert.match(text, /Standard/)
+  assert.match(text, /Loose/)
+  assert.match(text, /dHash ≤35 · aHash ≤40 · Aspect tolerance ≤16% · Correlation ≥0\.32/)
+  assert.match(text, /Use last grouping/)
+  assert.match(text, /Regroup/)
+  assert.match(text, /Last grouping: 3 groups\. Reads the saved result without recalculating\./)
+  assert.match(text, /existing groups, including manual edits, will be replaced/)
+  assert.doesNotMatch(text, /High \(strict\)|Medium \(standard\)|Low \(loose\)/)
+  assert.doesNotMatch(text, /Suited to most bursts|Only merge images|Allow larger differences/)
+  assert.doesNotMatch(text, /Before grouping, images|The correlation between normalized grayscale thumbnails is also checked/)
+  const buttons = collectElements(tree).filter((node) => node.type === 'button')
+  const useSaved = buttons.find((node) => collectText(node).includes('Use last grouping'))
+  const regroup = buttons.find((node) => collectText(node).includes('Regroup'))
+  const loose = buttons.find((node) => collectText(node).includes('Loose'))
+  assert.equal(useSaved.props.disabled, false)
+  assert.equal(regroup.props.disabled, false)
+  assert.equal(loose.props['aria-pressed'], true)
+  assert.equal(buttons.find((node) => collectText(node).includes('Strict')).props['aria-pressed'], false)
+  for (const label of ['Strict', 'Standard', 'Loose']) {
+    const option = buttons.find((node) => node.props['aria-pressed'] !== undefined && collectText(node).includes(label))
+    assert.equal(option.props.title, undefined, 'tier options should not carry descriptive tooltips')
+    assert.equal(option.props.children.length, 2, 'each tier option has only its label and parameter summary')
+  }
+})
+
+test('grouping dialog disables the saved-result action when no grouping has been saved', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers } = definition.factory(() => fakeReact).__helpers
+  const tree = renderComponent('GroupingDialog', {
+    imageCount: 2, savedGroupCount: 0, selectedTier: 'strict', tiers: normalizeGroupingTiers(undefined),
+    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {},
+  })
+  const text = collectText(tree).join('\n')
+  assert.match(text, /There is no saved grouping result for this folder yet\./)
+  const useSaved = collectElements(tree).find((node) => node.type === 'button' && collectText(node).includes('Use last grouping'))
+  assert.equal(useSaved.props.disabled, true)
+})
+
+test('settings dialog exposes editable numeric fields for every grouping tier', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers } = definition.factory(() => fakeReact).__helpers
+  const tree = renderComponent('SettingsDialog', {
+    prefs: {
+      previewEdge: 1280, previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80,
+      groupingTiers: normalizeGroupingTiers(undefined), aiBatchSize: 64,
+    },
+    status: null, onClose() {}, onSave() {}, onRefreshStatus() {},
+  })
+  const text = collectText(tree).join('\n')
+  assert.match(text, /Similar-image grouping tiers/)
+  for (const label of ['Strict', 'Standard', 'Loose']) assert.ok(text.includes(label))
+  assert.doesNotMatch(text, /High \(strict\)|Medium \(standard\)|Low \(loose\)|High is the strictest/)
+  assert.match(text, /Default thumbnail cache size; the farthest thumbnails from the viewport are evicted first\./)
+  assert.doesNotMatch(text, /Default 80;/)
+  assert.match(text, /strictest tier and Loose the loosest/)
+  const inputs = collectElements(tree).filter((node) => node.type === 'input')
+  const field = (tier, name) => inputs.find((node) => node.props['aria-label'] === `${tier} ${name}`)
+  assert.equal(field('Strict', 'dHash threshold').props.value, '18')
+  assert.equal(field('Standard', 'dHash threshold').props.value, '25')
+  assert.equal(field('Standard', 'aHash threshold').props.value, '30')
+  assert.equal(field('Standard', 'Aspect tolerance (%)').props.value, '10')
+  assert.equal(field('Standard', 'Correlation minimum').props.value, '0.5')
+  assert.equal(field('Loose', 'dHash threshold').props.value, '35')
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'Images per comparison').props.value, '64')
+  assert.match(field('Strict', 'dHash threshold').props.title, /dHash threshold \(0–64\).*differing bits/)
+  assert.match(field('Standard', 'aHash threshold').props.title, /aHash threshold \(0–64\).*average brightness.*differing bits/)
+  assert.match(field('Standard', 'Aspect tolerance (%)').props.title, /Aspect tolerance \(0–100%\).*aspect ratios/)
+  assert.match(field('Loose', 'Correlation minimum').props.title, /Correlation minimum \(0–1\).*Pearson correlation/)
+  assert.match(text, /shown and changed only in global Settings/)
+})
+
+test('AI selection dialog hides batch size, uses the global value, and uploads only selected images', async () => {
+  const groups = [
+    ['g1_a.jpg', 'g1_b.jpg'], ['g2_a.jpg', 'g2_b.jpg'],
+    ['g3_a.jpg', 'g3_b.jpg'], ['g4_a.jpg', 'g4_b.jpg'],
+  ]
+  const images = groups.flat().map((name) => ({ name }))
+  const selectedNames = ['g1_a.jpg', 'g1_b.jpg', 'g2_a.jpg', 'g3_a.jpg']
+  const payloads = []
+  const onStart = async (payload) => { payloads.push(payload); return true }
+  const tree = renderComponent('AiSelectionDialog', {
+    images, groups, selectedNames, defaultBatchSize: 73, onClose() {}, onStart,
+  })
+  const inputs = collectElements(tree).filter((node) => node.type === 'input')
+  assert.equal(inputs.some((node) => node.props['aria-label'] === 'Images per comparison'), false)
+  const text = collectText(tree).join('\n')
+  assert.doesNotMatch(text, /Images per comparison/)
+  assert.match(text, /only the 4 selected images will be used for AI selection \(4 candidates/)
+  const pick = inputs.find((node) => node.props['aria-label'] === 'Images to select (defaults to selected group count)')
+  assert.equal(pick.props.value, '3', 'four selected images cover three groups, so the default is three')
+  const start = collectElements(tree).find((node) => node.type === 'button' && collectText(node).includes('Start AI selection'))
+  await start.props.onClick()
+  assert.deepEqual(payloads[0], {
+    batchSize: 73, pickCount: 3, includeSameName: false, useHdImages: false, files: selectedNames,
+  })
+
+  const allTree = renderComponent('AiSelectionDialog', {
+    images, groups, selectedNames: [], defaultBatchSize: 73, onClose() {}, onStart,
+  })
+  const allText = collectText(allTree).join('\n')
+  assert.match(allText, /all images in the current folder will be used for AI selection \(8 candidates/)
+  const allPick = collectElements(allTree).find((node) => node.type === 'input' && node.props['aria-label'] === 'Images to select (defaults to selected group count)')
+  assert.equal(allPick.props.value, '4')
+  const allStart = collectElements(allTree).find((node) => node.type === 'button' && collectText(node).includes('Start AI selection'))
+  await allStart.props.onClick()
+  assert.deepEqual(payloads[1], { batchSize: 73, pickCount: 4, includeSameName: false, useHdImages: false })
+  assert.equal('files' in payloads[1], false)
+
+  const dialogAt = source.indexOf('function AiSelectionDialog(')
+  const dialogEnd = source.indexOf('function AiSelectionProgressDialog(', dialogAt)
+  assert.ok(dialogAt >= 0 && dialogEnd > dialogAt)
+  const dialogSource = source.slice(dialogAt, dialogEnd)
+  assert.doesNotMatch(dialogSource, /tr\('单次对比的图片数量'\)/)
+  assert.match(dialogSource, /tr\('需要选中的图片数量（默认为选中组数）'\)/)
+  assert.match(dialogSource, /if \(plan\.selectedOnly\) payload\.files = plan\.names/)
+  assert.match(source, /defaultBatchSize: prefs\.aiBatchSize/)
+  assert.match(source, /selectedNames: Array\.from\(selected\)/)
 })

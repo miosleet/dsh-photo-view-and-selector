@@ -5,17 +5,20 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "lib" / "view_and_selector.py"
 PYTHON = sys.executable
+sys.path.insert(0, str(ROOT / "lib"))
+import view_and_selector as helper_module  # noqa: E402
 
 
 def run_helper(command, payload, expect_ok=True):
@@ -285,6 +288,99 @@ class ViewAndSelectorHelperTests(unittest.TestCase):
         self.assertIn("missing.png", flattened)
         self.assertTrue(any(item["name"] == "missing.png" for item in data["failed"]))
         self.assertTrue(any(event.get("type") == "progress" for event in events))
+
+    def test_group_normalization_is_grayscale_aspect_preserving_and_standardized(self):
+        landscape = Image.new("RGB", (400, 200), (30, 60, 120))
+        draw = ImageDraw.Draw(landscape)
+        for x in range(0, 400, 10):
+            draw.rectangle((x, 20 + x // 8, x + 9, 180), fill=(30 + x // 2, 80, 220 - x // 3))
+        normalized = helper_module._normalize_grayscale(landscape)
+        self.assertEqual(normalized.mode, "F")
+        self.assertEqual(normalized.size, (64, 32), "the 2:1 aspect ratio must be preserved")
+        values = [float(value) for value in normalized.getdata()]
+        mean = math.fsum(values) / len(values)
+        deviation = math.sqrt(math.fsum((value - mean) ** 2 for value in values) / len(values))
+        self.assertAlmostEqual(mean, 0.0, places=5)
+        self.assertAlmostEqual(deviation, 1.0, places=5)
+        self.assertEqual(helper_module._normalize_grayscale(Image.new("RGB", (100, 200))).size, (32, 64))
+
+    def test_group_thresholds_handle_exposure_and_loosen_similarity(self):
+        folder = self.root / "grouping-tiers"
+        folder.mkdir()
+        width, height = 320, 240
+        base = Image.new("RGB", (width, height), (30, 60, 100))
+        draw = ImageDraw.Draw(base)
+        for x in range(width):
+            draw.line((x, 0, x, height), fill=(20 + x % 100, 60 + (x // 2) % 120, 180 - x // 4))
+        draw.ellipse((80, 50, 240, 210), outline=(250, 240, 50), width=12)
+        draw.rectangle((20, 20, 90, 90), fill=(220, 40, 70))
+        draw.rectangle((200, 120, 280, 220), fill=(30, 180, 80))
+        local = base.copy()
+        pixels = local.load()
+        for y in range(height):
+            for x in range(width):
+                red, green, blue = pixels[x, y]
+                lift = int(90 * max(0, 1 - ((x - 160) ** 2 + (y - 130) ** 2) ** 0.5 / 180))
+                pixels[x, y] = (min(255, red + lift), min(255, green + lift), min(255, blue + lift))
+        different = Image.new("RGB", (width, height), (20, 25, 30))
+        ImageDraw.Draw(different).line((20, 220, 300, 20), fill=(250, 250, 250), width=18)
+        variants = {
+            "original.png": base,
+            "gamma.png": base.point(lambda value: int(255 * ((value / 255) ** 0.3))),
+            "contrast.png": ImageEnhance.Contrast(base).enhance(1.6),
+            "bright.png": ImageEnhance.Brightness(base).enhance(1.5),
+            "local.png": local,
+            "different.png": different,
+        }
+        items = []
+        for name, image in variants.items():
+            path = folder / name
+            image.save(path)
+            items.append({"path": str(path), "name": name})
+
+        def group_of(groups, name):
+            return next(index for index, group in enumerate(groups) if name in group)
+
+        tiers = {
+            "tight": {"dThreshold": 4, "aThreshold": 6, "aspectTolerance": 0.02, "correlationThreshold": 0.92},
+            "balanced": {"dThreshold": 6, "aThreshold": 8, "aspectTolerance": 0.04, "correlationThreshold": 0.80},
+            "permissive": {"dThreshold": 10, "aThreshold": 12, "aspectTolerance": 0.08, "correlationThreshold": 0.62},
+        }
+        results = {}
+        for tier, thresholds in tiers.items():
+            data, _ = run_helper("group", {"items": items, "workers": 2, **thresholds})
+            results[tier] = data
+            for key, value in thresholds.items():
+                self.assertEqual(data[key], value)
+
+        medium = results["balanced"]["groups"]
+        for name in ("original.png", "gamma.png", "contrast.png", "bright.png"):
+            self.assertEqual(group_of(medium, "original.png"), group_of(medium, name))
+        self.assertNotEqual(group_of(medium, "original.png"), group_of(medium, "local.png"))
+        self.assertNotEqual(group_of(medium, "original.png"), group_of(medium, "different.png"))
+
+        high = results["tight"]["groups"]
+        self.assertNotEqual(group_of(high, "original.png"), group_of(high, "gamma.png"))
+        low = results["permissive"]["groups"]
+        self.assertEqual(group_of(low, "original.png"), group_of(low, "local.png"))
+        self.assertNotEqual(group_of(low, "original.png"), group_of(low, "different.png"))
+
+    def test_group_defaults_match_the_new_standard_tier(self):
+        data, _ = run_helper("group", {"items": []})
+        self.assertEqual({key: data[key] for key in (
+            "dThreshold", "aThreshold", "aspectTolerance", "correlationThreshold",
+        )}, {"dThreshold": 25, "aThreshold": 30, "aspectTolerance": 0.10, "correlationThreshold": 0.50})
+
+    def test_group_rejects_out_of_range_thresholds(self):
+        for payload, text in [
+            ({"dThreshold": 65}, "dHash/aHash"),
+            ({"aThreshold": -1}, "dHash/aHash"),
+            ({"aspectTolerance": 1.1}, "宽高比"),
+            ({"correlationThreshold": -0.1}, "相关系数"),
+        ]:
+            error, _ = run_helper("group", {"items": [], **payload}, expect_ok=False)
+            self.assertIsNotNone(error)
+            self.assertIn(text, error["message"])
 
 
 if __name__ == "__main__":

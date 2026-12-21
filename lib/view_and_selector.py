@@ -186,10 +186,60 @@ def load_source(path, full=False, max_edge=None):
     return image
 
 
-def _dhash(image):
-    """64 位 difference hash：比较 9×8 灰度图的横向相邻像素。"""
+GROUPING_EDGE = 64
+GROUPING_CORRELATION_EDGE = 16
+GROUPING_CLIP_PERCENT = 2.0
 
-    gray = flatten_rgb(image).convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+
+def _histogram_quantile(histogram, total, fraction):
+    """返回 0–255 直方图按像素数计的分位值。"""
+
+    target = max(1, min(total, int(math.ceil(total * fraction))))
+    cumulative = 0
+    for value, count in enumerate(histogram):
+        cumulative += count
+        if cumulative >= target:
+            return float(value)
+    return 255.0
+
+
+def _normalize_grayscale(image):
+    """
+    生成用于相似度比较的标准化灰度缩略图（Pillow F 模式浮点图）。
+
+    先将图片转为灰度并等比缩放，使长边为 GROUPING_EDGE；再用 2%–98%
+    分位裁剪高光与阴影，最后做零均值、单位标准差标准化。裁剪可减少
+    高光/死黑对统计量的影响，标准化用于抵消曝光、对比度和 gamma 差异。
+    """
+
+    gray = ImageOps.grayscale(flatten_rgb(image))
+    width, height = gray.size
+    scale = float(GROUPING_EDGE) / max(1, width, height)
+    size = (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
+    if gray.size != size:
+        gray = gray.resize(size, Image.Resampling.LANCZOS)
+
+    total = size[0] * size[1]
+    histogram = gray.histogram()
+    low = _histogram_quantile(histogram, total, GROUPING_CLIP_PERCENT / 100.0)
+    high = _histogram_quantile(histogram, total, 1.0 - GROUPING_CLIP_PERCENT / 100.0)
+    clipped = [min(high, max(low, float(value))) for value in gray.getdata()]
+    mean = math.fsum(clipped) / total
+    variance = math.fsum((value - mean) ** 2 for value in clipped) / total
+    deviation = math.sqrt(variance)
+    if deviation < 1e-6:
+        normalized = [0.0] * total
+    else:
+        normalized = [(value - mean) / deviation for value in clipped]
+    result = Image.new("F", size)
+    result.putdata(normalized)
+    return result
+
+
+def _dhash(image):
+    """64 位 difference hash：比较 9×8 标准化灰度图的横向相邻像素。"""
+
+    gray = image.resize((9, 8), Image.Resampling.LANCZOS)
     pixels = list(gray.getdata())
     bits = 0
     for row_index in range(8):
@@ -200,15 +250,36 @@ def _dhash(image):
 
 
 def _ahash(image):
-    """64 位 average hash：比较 8×8 灰度图与平均亮度。"""
+    """64 位 average hash：比较 8×8 标准化灰度图与平均亮度。"""
 
-    gray = flatten_rgb(image).convert("L").resize((8, 8), Image.Resampling.LANCZOS)
+    gray = image.resize((8, 8), Image.Resampling.LANCZOS)
     pixels = list(gray.getdata())
-    average = sum(pixels) / max(1, len(pixels))
+    average = math.fsum(pixels) / max(1, len(pixels))
     bits = 0
     for value in pixels:
         bits = (bits << 1) | (1 if value >= average else 0)
     return bits
+
+
+def _correlation_vector(image):
+    """从标准化灰度缩略图重采样出零均值、单位范数的向量，内积即 Pearson 相关系数。"""
+
+    sample = image.resize((GROUPING_CORRELATION_EDGE, GROUPING_CORRELATION_EDGE), Image.Resampling.LANCZOS)
+    values = [float(value) for value in sample.getdata()]
+    mean = math.fsum(values) / max(1, len(values))
+    centered = [value - mean for value in values]
+    length = math.sqrt(math.fsum(value * value for value in centered))
+    if length < 1e-9:
+        return tuple(0.0 for _ in centered)
+    return tuple(value / length for value in centered)
+
+
+def _thumbnail_correlation(left, right):
+    """两张标准化灰度缩略图的 Pearson 相关系数（-1 到 1）。"""
+
+    if len(left) != len(right) or not left:
+        return 0.0
+    return max(-1.0, min(1.0, math.fsum(a * b for a, b in zip(left, right))))
 
 
 def _fingerprint(item):
@@ -216,38 +287,42 @@ def _fingerprint(item):
     image = load_source(str(item.get("path", "")), full=False)
     width, height = image.size
     aspect = float(width) / max(1.0, float(height))
-    # 哈希只需要很小的灰度图；先缩小工作副本，避免大图在两次 resize 间占用内存。
-    if max(image.size) > 128:
-        image.thumbnail((128, 128), Image.Resampling.LANCZOS)
+    normalized = _normalize_grayscale(image)
     return {
         "name": name,
-        "dhash": _dhash(image),
-        "ahash": _ahash(image),
+        "dhash": _dhash(normalized),
+        "ahash": _ahash(normalized),
+        "thumbnail": _correlation_vector(normalized),
         "aspect": aspect,
     }
 
 
 def cmd_group(args):
-    """计算 dHash/aHash 指纹，并用并查集把近似图片合并成组。"""
+    """对曝光归一化后的灰度缩略图计算 dHash/aHash/相关系数，并用并查集分组。"""
 
     items = args.get("items")
     if not isinstance(items, list):
         raise ValueError("items 必须是图片列表")
     total = len(items)
     try:
-        d_threshold = int(args.get("dThreshold", 6))
-        a_threshold = int(args.get("aThreshold", 8))
-        aspect_tolerance = float(args.get("aspectTolerance", 0.04))
+        d_threshold = int(args.get("dThreshold", 25))
+        a_threshold = int(args.get("aThreshold", 30))
+        aspect_tolerance = float(args.get("aspectTolerance", 0.10))
+        correlation_threshold = float(args.get("correlationThreshold", 0.50))
         requested_workers = int(args.get("workers") or min(4, os.cpu_count() or 2))
     except (TypeError, ValueError) as error:
         raise ValueError("分组阈值或线程数参数无效") from error
-    if d_threshold < 0 or a_threshold < 0 or aspect_tolerance < 0:
-        raise ValueError("分组阈值不能为负数")
+    if not 0 <= d_threshold <= 64 or not 0 <= a_threshold <= 64:
+        raise ValueError("dHash/aHash 阈值必须在 0–64 之间")
+    if not 0 <= aspect_tolerance <= 1:
+        raise ValueError("宽高比容差必须在 0–1 之间")
+    if not 0 <= correlation_threshold <= 1:
+        raise ValueError("相关系数下限必须在 0–1 之间")
     workers = max(1, min(8, requested_workers))
 
     results = [None] * total
     failed = []
-    progress(0, total, "正在读取并计算图片指纹…")
+    progress(0, total, "正在读取并预处理图片…")
 
     def work(position, item):
         try:
@@ -268,7 +343,7 @@ def cmd_group(args):
                 else:
                     failed.append(error)
                 done += 1
-                progress(done, total, "正在计算图片指纹 {done}/{total}".format(done=done, total=total))
+                progress(done, total, "正在预处理图片 {done}/{total}".format(done=done, total=total))
 
     parent = list(range(total))
     rank = [0] * total
@@ -289,7 +364,7 @@ def cmd_group(args):
         if rank[left_root] == rank[right_root]:
             rank[left_root] += 1
 
-    progress(total, total, "正在比较图片指纹并整理分组…")
+    progress(total, total, "正在比较标准化灰度指纹并整理分组…")
     for right in range(total):
         right_row = results[right]
         if right_row is None:
@@ -304,6 +379,8 @@ def cmd_group(args):
             if (left_row["dhash"] ^ right_row["dhash"]).bit_count() > d_threshold:
                 continue
             if (left_row["ahash"] ^ right_row["ahash"]).bit_count() > a_threshold:
+                continue
+            if _thumbnail_correlation(left_row["thumbnail"], right_row["thumbnail"]) < correlation_threshold - 1e-9:
                 continue
             union(left, right)
 
@@ -324,6 +401,7 @@ def cmd_group(args):
         "dThreshold": d_threshold,
         "aThreshold": a_threshold,
         "aspectTolerance": aspect_tolerance,
+        "correlationThreshold": correlation_threshold,
     }
 
 
