@@ -240,7 +240,6 @@ window.__ModuleLoader__.load({
       '选择这一组': 'Select this group',
       '取消选择这一组': 'Deselect this group',
       '选择第 {index} 组的全部图片': 'Select all images in group {index}',
-      '第 {index} 组 · {count} 张': 'Group {index} · {count} images',
       '正在分析相似图片（{count} 张）': 'Analyzing similar images ({count})',
       '正在分析相似图片': 'Analyzing similar images',
       '请先打开包含图片的文件夹。': 'Open a folder containing images first.',
@@ -254,8 +253,30 @@ window.__ModuleLoader__.load({
       '后台运行': 'Run in background',
       '正在准备…': 'Preparing…',
       '{done} / {total} · {percent}%': '{done} / {total} · {percent}%',
-      '将对当前文件夹的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。': 'All {total} images in the current folder will be read again to calculate dHash/aHash fingerprints. If "Load all thumbnails after opening" is off, some images are no longer kept in memory and must be read again, which can take longer. Comparison runs on background threads; please wait.',
+      '将对需要分析的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。': 'The {total} images to analyze will be read again to calculate dHash/aHash fingerprints. If "Load all thumbnails after opening" is off, some images are no longer kept in memory and must be read again, which can take longer. Comparison runs on background threads; please wait.',
       '完成后会按组显示横线与分组复选框，并重新加载已选中的图片。': 'When finished, groups will be separated by rules with group checkboxes, and selected images will be reloaded.',
+      '复制到新筛选': 'Copy to new filter',
+      '复制到文件夹': 'Copy to folder',
+      '移动到新筛选': 'Move to new filter',
+      '移动到文件夹': 'Move to folder',
+      '复制到新筛选（新建 筛选_XX 文件夹）': 'Copy to a new filter folder (the lowest free 筛选_XX)',
+      '移动到新筛选（新建 筛选_XX 文件夹）': 'Move to a new filter folder (the lowest free 筛选_XX)',
+      '分组到新组': 'Group into new group',
+      '分组到指定组': 'Group into chosen group',
+      '将选中图片移到新建的分组（放到最下方）': 'Move selected images into a new group at the bottom',
+      '选择后在目标分组横线处点击「到该组」': 'After selecting, click “To this group” on the target group rule',
+      '点击取消选择目标分组': 'Click to cancel choosing a target group',
+      '到该组': 'To this group',
+      '未分组 · {count} 张': 'Ungrouped · {count} images',
+      '第 {index} 组 共 {count} 张': 'Group {index} · {count} images',
+      '已创建新分组（{count} 张）。': 'Created a new group ({count} images).',
+      '已将 {count} 张图片移到目标组。': 'Moved {count} images to the target group.',
+      '取消分组显示；分组记录仍保留在 similar_group_image.json 中': 'Stop showing groups; the grouping record remains in similar_group_image.json',
+      '读取 similar_group_image.json 并按保存的分组显示': 'Read similar_group_image.json and show the saved groups',
+      '仅对未分组的图片计算指纹：{count} 张': 'Fingerprint only the ungrouped images: {count}',
+      '取消相似分组': 'Stop showing groups',
+      '显示分组': 'Show groups',
+      '没有可显示的分组。': 'No saved groups to show.',
     }
     const ZH = Object.fromEntries(Object.keys(EN).map((key) => [key, key]))
     let clientCtx = null
@@ -422,6 +443,7 @@ window.__ModuleLoader__.load({
       const normalized = []
       if (grouped) {
         const seen = new Set()
+        let groupIndex = 0
         for (const group of groups) {
           if (!Array.isArray(group)) continue
           const indexes = []
@@ -431,21 +453,30 @@ window.__ModuleLoader__.load({
             seen.add(imageIndex)
             indexes.push(imageIndex)
           }
-          if (indexes.length > 0) normalized.push(indexes)
+          if (indexes.length > 0) {
+            normalized.push({ indexes, ungrouped: false, groupIndex })
+            groupIndex += 1
+          }
         }
-        for (let i = 0; i < count; i += 1) if (!seen.has(i)) normalized.push([i])
+        const ungrouped = []
+        for (let i = 0; i < count; i += 1) if (!seen.has(i)) ungrouped.push(i)
+        if (ungrouped.length > 0) normalized.push({ indexes: ungrouped, ungrouped: true, groupIndex: null })
       } else if (count > 0) {
-        normalized.push(images.map((_, i) => i))
+        normalized.push({ indexes: images.map((_, i) => i), ungrouped: false, groupIndex: null })
       }
       const sections = []
       const positions = new Array(count).fill(null)
       let cursor = 0
-      normalized.forEach((indexes, sectionIndex) => {
+      normalized.forEach((entry, sectionIndex) => {
+        const indexes = entry.indexes
         const headerTop = grouped ? cursor : null
         if (grouped) cursor += GROUP_HEADER_HEIGHT
         const tileTop = cursor
         const rows = indexes.length > 0 ? Math.ceil((placeholder + indexes.length) / base.cols) : 0
-        const section = { indexes, headerTop, tileTop, rows, height: (grouped ? GROUP_HEADER_HEIGHT : 0) + rows * base.tile }
+        const section = {
+          indexes, headerTop, tileTop, rows, height: (grouped ? GROUP_HEADER_HEIGHT : 0) + rows * base.tile,
+          ungrouped: entry.ungrouped === true, groupIndex: entry.groupIndex,
+        }
         sections.push(section)
         for (let localIndex = 0; localIndex < indexes.length; localIndex += 1) {
           const slot = placeholder + localIndex
@@ -520,6 +551,34 @@ window.__ModuleLoader__.load({
         result.push({ section, sectionIndex, top: section.headerTop })
       }
       return result
+    }
+
+    function normalizeGroupsForImages(groups, images) {
+      const names = new Set(images.map((item) => item.name))
+      const seen = new Set()
+      const normalized = []
+      for (const rawGroup of (Array.isArray(groups) ? groups : [])) {
+        const values = Array.isArray(rawGroup) ? rawGroup : (Array.isArray(rawGroup?.images) ? rawGroup.images : [])
+        const members = []
+        for (const value of values) {
+          if (typeof value !== 'string' || !names.has(value) || seen.has(value)) continue
+          seen.add(value)
+          members.push(value)
+        }
+        if (members.length > 0) normalized.push(members)
+      }
+      return normalized
+    }
+
+    function orderImagesForGroups(images, groups) {
+      const normalized = normalizeGroupsForImages(groups, images)
+      const byName = new Map(images.map((item) => [item.name, item]))
+      const groupedNames = new Set(normalized.flat())
+      const ordered = normalized.flatMap((members) => members.map((name) => byName.get(name))).filter(Boolean)
+      for (const item of images) {
+        if (!groupedNames.has(item.name)) ordered.push(item)
+      }
+      return { groups: normalized, images: ordered }
     }
 
     function parseStrictInt(value) {
@@ -625,11 +684,12 @@ window.__ModuleLoader__.load({
 .pc-toolrow { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
 .pc-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pc-actionrow { width: 100%; flex-wrap: nowrap; container-type: inline-size; }
-.pc-actionrow .pc-actiongroup { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: nowrap; gap: 6px; }
-.pc-actionrow .pc-btn { flex: 1 1 0; min-width: 0; min-height: 32px; padding: 0 6px; gap: 4px; overflow: hidden; white-space: nowrap; }
+.pc-actionrow .pc-actiongroup { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: nowrap; gap: 4px; }
+.pc-actionrow .pc-btn { flex: 1 1 0; min-width: 0; min-height: 32px; padding: 0 4px; gap: 3px; overflow: hidden; white-space: nowrap; font-size: 11.5px; }
+.pc-actionrow .pc-btn > svg { display: none; }
 .pc-actionrow .pc-divider { flex: 0 0 1px; margin: 0 2px; }
 .pc-key { flex: 0 0 auto; padding: 1px 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 4px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 500; line-height: 1.2; }
-.pc-actionrow .pc-key { font-size: 9px; padding: 0 3px; line-height: 1.35; }
+.pc-actionrow .pc-key { font-size: 8.5px; padding: 0 2px; line-height: 1.35; }
 .pc-divider { width: 1px; height: 20px; background: var(--dsw-alias-border-l1); margin: 0 3px; }
 .pc-matchrow { width: 100%; flex-wrap: nowrap; }
 .pc-matchrow .pc-match { flex: 1 1 auto; min-width: 80px; max-width: none; flex-wrap: nowrap; }
@@ -662,6 +722,8 @@ window.__ModuleLoader__.load({
 .pc-group-check input { width: 15px; height: 15px; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
 .pc-group-name { font-size: 11px; line-height: 1.2; }
 .pc-group-rule { flex: 1 1 auto; min-width: 24px; height: 1px; background: var(--dsw-alias-border-l2); }
+.pc-group-target { flex: 0 0 auto; pointer-events: auto; min-height: 22px; height: 22px; padding: 0 7px; font-size: 11px; gap: 0; }
+.pc-group-header.is-ungrouped .pc-group-name { font-weight: 600; }
 .pc-group-progress { display: flex; flex-direction: column; gap: 10px; }
 .pc-group-progress .pc-progress { width: 100%; height: 8px; min-width: 0; }
 .pc-group-progress-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
@@ -727,7 +789,7 @@ window.__ModuleLoader__.load({
 @media (max-width: 980px) {
   .pc-single-editor { flex-basis: 300px; width: 300px; }
   .pc-subtitle { display: none; }
-  .pc-actionrow .pc-btn { flex-basis: 0; padding-left: 4px; padding-right: 4px; gap: 3px; font-size: 12px; }
+  .pc-actionrow .pc-btn { flex-basis: 0; padding-left: 3px; padding-right: 3px; gap: 2px; font-size: 11px; }
   .pc-actionrow .pc-divider { display: none; }
   .pc-matchrow .pc-match { min-width: 60px; }
   .pc-matchrow .pc-btn { min-width: 72px; padding-left: 6px; padding-right: 6px; }
@@ -735,10 +797,14 @@ window.__ModuleLoader__.load({
   .pc-matchrow .pc-zoom-label { min-width: 64px; font-size: 11px; }
   .pc-matchrow .pc-key { font-size: 9px; padding: 0 3px; }
 }
-@container (max-width: 1140px) {
-  .pc-actionrow .pc-btn { padding-left: 4px; padding-right: 4px; gap: 3px; font-size: 11.5px; }
-  .pc-actionrow .pc-btn > svg { display: none; }
+@container (max-width: 1350px) {
+  .pc-actionrow .pc-btn { padding-left: 3px; padding-right: 3px; gap: 2px; font-size: 10.5px; }
+  .pc-actionrow .pc-key { font-size: 7.5px; padding: 0 2px; }
   .pc-actionrow .pc-divider { display: none; }
+}
+@container (max-width: 1120px) {
+  .pc-actionrow .pc-btn { font-size: 11px; }
+  .pc-actionrow .pc-key { display: none; }
 }
 @media (max-width: 760px) {
   .pc-modal-overlay { padding: 10px; }
@@ -2007,7 +2073,7 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: 'pc-form' },
         h('div', { className: 'pc-cover-warning' }, icon('info', 16), h('span', null,
-          tr('将对当前文件夹的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。', { total: total || job.total || 0 }))),
+          tr('将对需要分析的 {total} 张图片重新读取并计算 dHash/aHash 指纹。若关闭了“打开文件夹后加载全部缩略图”，部分图片不会保留在内存中，需要重新读取，耗时可能更长。对比在后台线程中进行，请稍候。', { total: total || job.total || 0 }))),
         h('div', { className: 'pc-group-progress' },
           h('div', {
             className: 'pc-progress' + (total > 0 ? '' : ' indeterminate'), role: 'progressbar',
@@ -2107,9 +2173,17 @@ window.__ModuleLoader__.load({
       const [images, setImages] = useState([])
       const imagesRef = useRef(images)
       imagesRef.current = images
+      const plainImagesRef = useRef([])
       const [similarGroups, setSimilarGroups] = useState([])
       const similarGroupsRef = useRef([])
       similarGroupsRef.current = similarGroups
+      const [groupsVisible, setGroupsVisible] = useState(false)
+      const groupsVisibleRef = useRef(false)
+      groupsVisibleRef.current = groupsVisible
+      const layoutGroups = groupsVisible ? similarGroups : []
+      const layoutGroupsRef = useRef(layoutGroups)
+      layoutGroupsRef.current = layoutGroups
+      const [groupAssignMode, setGroupAssignMode] = useState(false)
       const [counts, setCounts] = useState({ common: 0, raw: 0 })
       const [loadingFolder, setLoadingFolder] = useState(false)
       const [loadError, setLoadError] = useState('')
@@ -2201,16 +2275,22 @@ window.__ModuleLoader__.load({
         try {
           const data = await api('/list', { body: { folder: text } })
           loader.clear()
-          setSimilarGroups([])
-          similarGroupsRef.current = []
-          pendingGroupFocusRef.current = null
+          const loaded = orderImagesForGroups(data.images || [], data.grouping && data.grouping.groups)
+          plainImagesRef.current = data.images || []
+          pendingGroupFocusRef.current = { top: 0 }
           setGroupingOpen(false)
+          setGroupAssignMode(false)
           placeholderRef.current = 0
           setPlaceholder(0)
           setSingleOffsetX(null)
           doubleClickBaseRef.current = null
           setFolder(data.folder)
-          setImages(data.images)
+          setImages(loaded.images)
+          imagesRef.current = loaded.images
+          setSimilarGroups(loaded.groups)
+          similarGroupsRef.current = loaded.groups
+          setGroupsVisible(loaded.groups.length > 0)
+          groupsVisibleRef.current = loaded.groups.length > 0
           setCounts(data.counts || { common: 0, raw: 0 })
           setSelected(new Set())
           selectedRef.current = new Set()
@@ -2258,16 +2338,22 @@ window.__ModuleLoader__.load({
         try {
           const data = await api('/list', { body: { folder: current } })
           loader.clear()
-          setSimilarGroups([])
-          similarGroupsRef.current = []
-          pendingGroupFocusRef.current = null
+          const loaded = orderImagesForGroups(data.images || [], data.grouping && data.grouping.groups)
+          plainImagesRef.current = data.images || []
+          pendingGroupFocusRef.current = { top: 0 }
           setGroupingOpen(false)
+          setGroupAssignMode(false)
           placeholderRef.current = 0
           setPlaceholder(0)
           setSingleOffsetX(null)
           doubleClickBaseRef.current = null
           setFolder(data.folder)
-          setImages(data.images)
+          setImages(loaded.images)
+          imagesRef.current = loaded.images
+          setSimilarGroups(loaded.groups)
+          similarGroupsRef.current = loaded.groups
+          setGroupsVisible(loaded.groups.length > 0)
+          groupsVisibleRef.current = loaded.groups.length > 0
           setCounts(data.counts || { common: 0, raw: 0 })
           setSelected(new Set())
           selectedRef.current = new Set()
@@ -2415,55 +2501,137 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      const applyGroupingResult = useCallback((result) => {
-        const current = imagesRef.current
-        if (!current.length) return
-        const byName = new Map(current.map((item) => [item.name, item]))
-        const seen = new Set()
-        const groups = []
-        for (const rawGroup of (Array.isArray(result.groups) ? result.groups : [])) {
-          if (!Array.isArray(rawGroup)) continue
-          const names = []
-          for (const name of rawGroup) {
-            if (typeof name !== 'string' || !byName.has(name) || seen.has(name)) continue
-            seen.add(name)
-            names.push(name)
-          }
-          if (names.length > 0) groups.push(names)
+      const persistGroups = useCallback(async (folderPath, groups) => {
+        if (!folderPath) return false
+        try {
+          await api('/groups', { body: { folder: folderPath, groups } })
+          return true
+        } catch (error) {
+          notify(error.message || String(error), 'error')
+          return false
         }
-        for (const item of current) {
-          if (seen.has(item.name)) continue
-          seen.add(item.name)
-          groups.push([item.name])
-        }
-        const ordered = groups.flatMap((names) => names.map((name) => byName.get(name))).filter(Boolean)
-        if (ordered.length !== current.length) return
-        const selectedNames = selectedRef.current
-        const firstSelected = ordered.find((item) => selectedNames.has(item.name))
-        setImages(ordered)
-        imagesRef.current = ordered
-        setSimilarGroups(groups)
-        similarGroupsRef.current = groups
-        pendingGroupFocusRef.current = firstSelected ? { name: firstSelected.name } : { top: 0 }
+      }, [notify])
+
+      const commitGroups = useCallback((rawGroups, visible = true) => {
+        const base = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+        const loaded = orderImagesForGroups(base, rawGroups)
+        setImages(loaded.images)
+        imagesRef.current = loaded.images
+        setSimilarGroups(loaded.groups)
+        similarGroupsRef.current = loaded.groups
+        const show = visible === true && loaded.groups.length > 0
+        setGroupsVisible(show)
+        groupsVisibleRef.current = show
+        return loaded
+      }, [])
+
+      const resetLayoutForGrouping = useCallback(() => {
         pendingZoomRef.current = null
         placeholderRef.current = 0
         setPlaceholder(0)
         singleOffsetRef.current = null
         setSingleOffsetX(null)
         doubleClickBaseRef.current = null
+      }, [])
+
+      const applyGroupingResult = useCallback((result) => {
+        const base = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+        if (!base.length) return
+        const existing = normalizeGroupsForImages(similarGroupsRef.current, base)
+        const incoming = normalizeGroupsForImages(result.groups, base)
+        const combined = normalizeGroupsForImages(existing.concat(incoming), base)
+        const selectedNames = selectedRef.current
+        const loaded = commitGroups(combined, true)
+        const firstSelected = loaded.images.find((item) => selectedNames.has(item.name))
+        pendingGroupFocusRef.current = firstSelected ? { name: firstSelected.name } : { top: 0 }
+        resetLayoutForGrouping()
+        setGroupAssignMode(false)
         setLastClicked(null)
         lastClickedRef.current = null
         loader.invalidateNames(selectedNames)
-        notify(tr('相似图片分组完成：共 {count} 组。', { count: groups.length }), 'info')
-      }, [loader, notify])
+        void persistGroups(result.folder || folderRef.current, loaded.groups)
+        notify(tr('相似图片分组完成：共 {count} 组。', { count: loaded.groups.length }), 'info')
+      }, [commitGroups, loader, notify, persistGroups, resetLayoutForGrouping])
 
       const startGrouping = useCallback(async () => {
-        if (imagesRef.current.length === 0) { notify(tr('请先打开包含图片的文件夹。'), 'info'); return }
+        const allImages = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+        if (allImages.length === 0) { notify(tr('请先打开包含图片的文件夹。'), 'info'); return }
         if (jobRef.current || startingJobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        const groupedNames = new Set(similarGroupsRef.current.flat())
+        const ungroupedNames = allImages.filter((item) => !groupedNames.has(item.name)).map((item) => item.name)
+        const onlyUngrouped = similarGroupsRef.current.length > 0
+        if (onlyUngrouped && ungroupedNames.length === 0) return
+        const payload = { folder: folderRef.current, total: onlyUngrouped ? ungroupedNames.length : allImages.length }
+        if (onlyUngrouped) payload.files = ungroupedNames
         setGroupingOpen(true)
-        const ok = await startJob('grouping', { folder: folderRef.current, total: imagesRef.current.length })
+        const ok = await startJob('grouping', payload)
         if (!ok) setGroupingOpen(false)
       }, [notify, startJob])
+
+      const cancelGroupView = useCallback(() => {
+        const plain = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+        setImages(plain)
+        imagesRef.current = plain
+        setGroupsVisible(false)
+        groupsVisibleRef.current = false
+        setGroupAssignMode(false)
+        pendingGroupFocusRef.current = { top: 0 }
+        resetLayoutForGrouping()
+      }, [resetLayoutForGrouping])
+
+      const showSavedGroups = useCallback(async () => {
+        if (!folderRef.current) return
+        try {
+          const data = await api('/groups?folder=' + encodeURIComponent(folderRef.current))
+          const base = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+          const loaded = commitGroups(data.groups || [], true)
+          if (loaded.groups.length === 0) { notify(tr('没有可显示的分组。'), 'info'); return }
+          setGroupAssignMode(false)
+          pendingGroupFocusRef.current = { top: 0 }
+          resetLayoutForGrouping()
+        } catch (error) { notify(error.message || String(error), 'error') }
+      }, [commitGroups, notify, resetLayoutForGrouping])
+
+      const applyManualGroups = useCallback((nextGroups, focusName) => {
+        const loaded = commitGroups(nextGroups, true)
+        pendingGroupFocusRef.current = focusName ? { name: focusName } : { top: 0 }
+        resetLayoutForGrouping()
+        void persistGroups(folderRef.current, loaded.groups)
+        return loaded
+      }, [commitGroups, persistGroups, resetLayoutForGrouping])
+
+      const createGroupFromSelection = useCallback(() => {
+        const selectedSet = selectedRef.current
+        if (selectedSet.size === 0) return
+        const base = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+        const selectedNames = imagesRef.current.filter((item) => selectedSet.has(item.name)).map((item) => item.name)
+        if (selectedNames.length === 0) return
+        const remaining = normalizeGroupsForImages(similarGroupsRef.current, base)
+          .map((names) => names.filter((name) => !selectedSet.has(name)))
+          .filter((names) => names.length > 0)
+        applyManualGroups(remaining.concat([selectedNames]), selectedNames[0])
+        setGroupAssignMode(false)
+        notify(tr('已创建新分组（{count} 张）。', { count: selectedNames.length }), 'info')
+      }, [applyManualGroups, notify])
+
+      const assignSelectionToGroup = useCallback((groupIndex) => {
+        const selectedSet = selectedRef.current
+        const base = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+        const normalized = normalizeGroupsForImages(similarGroupsRef.current, base)
+        if (!normalized[groupIndex] || selectedSet.size === 0) return
+        const selectedNames = imagesRef.current.filter((item) => selectedSet.has(item.name)).map((item) => item.name)
+        if (selectedNames.length === 0) return
+        const next = normalized.map((names) => names.filter((name) => !selectedSet.has(name)))
+        next[groupIndex] = Array.from(new Set([...(next[groupIndex] || []), ...selectedNames]))
+        const compact = next.filter((names) => names.length > 0)
+        applyManualGroups(compact, selectedNames[0])
+        setGroupAssignMode(false)
+        notify(tr('已将 {count} 张图片移到目标组。', { count: selectedNames.length }), 'info')
+      }, [applyManualGroups, notify])
+
+      useEffect(() => {
+        if (selected.size === 0 && groupAssignMode) setGroupAssignMode(false)
+      }, [selected.size, groupAssignMode])
 
       useEffect(() => {
         if (job && job.type === 'grouping') setGroupingOpen(true)
@@ -2606,12 +2774,12 @@ window.__ModuleLoader__.load({
         const left = inner.offsetLeft
         const top = inner.offsetTop
         setInnerOffset((prev) => (prev.left === left && prev.top === top ? prev : { left, top }))
-      }, [images, zoomIndex, placeholder, viewport.w, viewport.h, similarGroups])
+      }, [images, zoomIndex, placeholder, viewport.w, viewport.h, similarGroups, groupsVisible])
 
       useLayoutEffect(() => {
         const el = gridRef.current
         if (!el) return
-        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroups, placeholder, singleOffsetX)
+        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, placeholder, singleOffsetX)
         const maxTop = Math.max(0, layout.contentHeight - el.clientHeight)
         const maxLeft = Math.max(0, layout.contentWidth - el.clientWidth)
         const top = Math.min(el.scrollTop, maxTop)
@@ -2620,7 +2788,7 @@ window.__ModuleLoader__.load({
         if (el.scrollLeft !== left) el.scrollLeft = left
         scrollTopRef.current = top
         setViewport((prev) => (prev.scrollTop === top && prev.scrollLeft === left ? prev : { ...prev, scrollTop: top, scrollLeft: left }))
-      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups])
+      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups, groupsVisible])
 
       useLayoutEffect(() => {
         const pending = pendingGroupFocusRef.current
@@ -2631,7 +2799,7 @@ window.__ModuleLoader__.load({
         if (images.length === 0) return
         let targetTop = 0
         if (pending.name) {
-          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroups, placeholder, singleOffsetX)
+          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, placeholder, singleOffsetX)
           const targetIndex = images.findIndex((item) => item.name === pending.name)
           const position = targetIndex >= 0 ? layout.positions[targetIndex] : null
           if (position) targetTop = Math.max(0, position.top - 8)
@@ -2640,7 +2808,7 @@ window.__ModuleLoader__.load({
         el.scrollTop = targetTop
         scrollTopRef.current = el.scrollTop
         setViewport((prev) => (prev.scrollTop === el.scrollTop ? prev : { ...prev, scrollTop: el.scrollTop }))
-      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups])
+      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups, groupsVisible])
 
       const zoomToIndex = useCallback((targetIndex, anchor) => {
         const el = gridRef.current
@@ -2651,7 +2819,7 @@ window.__ModuleLoader__.load({
         const point = anchor ? { x: anchor.x - bounds.left, y: anchor.y - bounds.top } : { x: el.clientWidth / 2, y: el.clientHeight / 2 }
         const mouse = { x: clamp(point.x, 0, el.clientWidth), y: clamp(point.y, 0, el.clientHeight) }
         const oldPlaceholder = placeholderRef.current
-        const oldLayout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroupsRef.current, oldPlaceholder, singleOffsetRef.current)
+        const oldLayout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroupsRef.current, oldPlaceholder, singleOffsetRef.current)
         const oldTile = Math.max(1, oldLayout.tile)
         const innerLeft = innerOffsetRef.current.left
         const innerTop = innerOffsetRef.current.top
@@ -2686,7 +2854,7 @@ window.__ModuleLoader__.load({
             targetLeft = 0
             nextSingleOffset = null
           }
-          const newLayout = buildGridLayout(next, el.clientWidth, images, similarGroupsRef.current, newPlaceholder, nextSingleOffset)
+          const newLayout = buildGridLayout(next, el.clientWidth, images, layoutGroupsRef.current, newPlaceholder, nextSingleOffset)
           const position = newLayout.positions[hit.index]
           targetTop = position ? innerTop + position.top + offsetRatio * newTile - mouse.y : 0
           if (el.scrollTop === 0 && targetTop < 0) targetTop = 0
@@ -2694,7 +2862,7 @@ window.__ModuleLoader__.load({
           // 鼠标落在组头、占位格或图片外时，按滚动比例留在附近位置。
           const oldMax = Math.max(0, oldLayout.contentHeight - el.clientHeight)
           const ratio = oldMax > 0 ? clamp(el.scrollTop / oldMax, 0, 1) : 0
-          const newLayout = buildGridLayout(next, el.clientWidth, images, similarGroupsRef.current, 0, null)
+          const newLayout = buildGridLayout(next, el.clientWidth, images, layoutGroupsRef.current, 0, null)
           newPlaceholder = 0
           nextSingleOffset = null
           targetTop = ratio * Math.max(0, newLayout.contentHeight - el.clientHeight)
@@ -2708,7 +2876,7 @@ window.__ModuleLoader__.load({
         setZoomIndex(next)
         updatePrefs({ zoomIndex: next })
         return true
-      }, [images, similarGroups, updatePrefs, zoomIndex])
+      }, [images, similarGroups, groupsVisible, updatePrefs, zoomIndex])
 
       const zoomAt = useCallback((delta, anchor) => {
         zoomToIndex(clamp(zoomIndex + delta, 0, ZOOM_LEVELS.length - 1), anchor)
@@ -2735,14 +2903,14 @@ window.__ModuleLoader__.load({
         if (!el) { pendingZoomRef.current = null; return }
         pendingZoomRef.current = null
         if (images.length === 0) return
-        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroups, pending.placeholder, pending.singleOffset)
+        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, pending.placeholder, pending.singleOffset)
         const maxTop = Math.max(0, layout.contentHeight - el.clientHeight)
         const maxLeft = Math.max(0, layout.contentWidth - el.clientWidth)
         el.scrollTop = clamp(pending.scrollTop, 0, maxTop)
         el.scrollLeft = clamp(pending.scrollLeft, 0, maxLeft)
         scrollTopRef.current = el.scrollTop
         setViewport((prev) => ({ ...prev, scrollTop: el.scrollTop, scrollLeft: el.scrollLeft }))
-      }, [zoomIndex, placeholder, singleOffsetX, images, similarGroups])
+      }, [zoomIndex, placeholder, singleOffsetX, images, similarGroups, groupsVisible])
 
       useEffect(() => {
         const el = gridRef.current
@@ -2760,7 +2928,7 @@ window.__ModuleLoader__.load({
             setPlaceholder(0)
             return
           }
-          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, similarGroupsRef.current, placeholderRef.current, singleOffsetRef.current)
+          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroupsRef.current, placeholderRef.current, singleOffsetRef.current)
           const amount = wheelScrollDelta(el.clientHeight, layout.tile, event.deltaY, event.deltaMode)
           if (!amount) return
           event.preventDefault()
@@ -2770,7 +2938,7 @@ window.__ModuleLoader__.load({
         }
         el.addEventListener('wheel', onWheel, { passive: false })
         return () => el.removeEventListener('wheel', onWheel)
-      }, [zoomAt, zoomIndex, images.length, similarGroups])
+      }, [zoomAt, zoomIndex, images.length, similarGroups, groupsVisible])
 
       const openTarget = useCallback((operation) => {
         const files = requireSelection()
@@ -2816,6 +2984,7 @@ window.__ModuleLoader__.load({
         const mod = event.ctrlKey || event.metaKey
         const key = (event.key || '').toLowerCase()
         if (event.key === 'Escape' && !editable) {
+          if (groupAssignMode) { event.preventDefault(); setGroupAssignMode(false); return }
           if (selectedRef.current.size > 0) { event.preventDefault(); clearSelection() }
           return
         }
@@ -2851,9 +3020,26 @@ window.__ModuleLoader__.load({
       }
 
       const rawUnavailable = status !== null && status.ok && !(status.python && status.python.rawpy)
-      const groupingDisabled = images.length === 0 || job !== null || loadingFolder
       const actionsDisabled = selected.size === 0 || job !== null || loadingFolder
-      const metrics = buildGridLayout(zoomIndex, viewport.w, images, similarGroups, placeholder, singleOffsetX)
+      const groupedNames = new Set(similarGroups.flat())
+      const ungroupedNames = images.filter((item) => !groupedNames.has(item.name)).map((item) => item.name)
+      const hasSavedGroups = similarGroups.length > 0
+      const allImagesGrouped = images.length > 0 && hasSavedGroups && ungroupedNames.length === 0
+      const groupedView = groupsVisible && hasSavedGroups
+      const canEditGroups = groupedView && allImagesGrouped && selected.size > 0 && job === null && !loadingFolder
+      const groupingAction = groupedView
+        ? (allImagesGrouped ? 'cancel' : 'group')
+        : (allImagesGrouped ? 'show' : 'group')
+      const groupingDisabled = images.length === 0 || job !== null || loadingFolder
+      const groupingButtonLabel = groupingAction === 'cancel' ? tr('取消相似分组') : groupingAction === 'show' ? tr('显示分组') : tr('相似分组')
+      const groupingButtonTitle = groupingAction === 'cancel'
+        ? tr('取消分组显示；分组记录仍保留在 similar_group_image.json 中')
+        : groupingAction === 'show'
+          ? tr('读取 similar_group_image.json 并按保存的分组显示')
+          : hasSavedGroups
+            ? tr('仅对未分组的图片计算指纹：{count} 张', { count: ungroupedNames.length })
+            : tr('按 dHash/aHash 指纹将相似图片分组（会重新读取全部图片，可能较慢）')
+      const metrics = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX)
       const fullQualityMode = metrics.cols === 1
       const layoutOverscan = Math.max(120, metrics.tile * 2)
       const loaderTaskFor = (index) => {
@@ -2890,21 +3076,27 @@ window.__ModuleLoader__.load({
       for (const visibleHeader of collectVisibleHeaders(metrics, viewport.scrollTop, viewport.h, layoutOverscan)) {
         const { section, sectionIndex } = visibleHeader
         const names = section.indexes.map((index) => images[index].name).filter(Boolean)
-        const allSelected = names.length > 0 && names.every((name) => selected.has(name))
+        const ungrouped = section.ungrouped === true
+        const groupIndex = section.groupIndex
+        const allSelected = !ungrouped && names.length > 0 && names.every((name) => selected.has(name))
         groupHeaders.push(h('div', {
-          key: 'group-header-' + sectionIndex, className: 'pc-group-header', style: {
+          key: 'group-header-' + sectionIndex, className: 'pc-group-header' + (ungrouped ? ' is-ungrouped' : ''), style: {
             top: section.headerTop + 'px', left: Math.max(0, viewport.scrollLeft - innerOffset.left) + 'px',
             width: Math.max(120, viewport.w) + 'px', height: GROUP_HEADER_HEIGHT + 'px',
           },
         },
-        h('label', {
+        ungrouped ? h('span', { className: 'pc-group-name' }, tr('未分组 · {count} 张', { count: names.length })) : h('label', {
           className: 'pc-group-check', title: tr(allSelected ? '取消选择这一组' : '选择这一组'),
         },
         h('input', {
-          type: 'checkbox', checked: allSelected, 'aria-label': tr('选择第 {index} 组的全部图片', { index: sectionIndex + 1 }),
+          type: 'checkbox', checked: allSelected, 'aria-label': tr('选择第 {index} 组的全部图片', { index: groupIndex + 1 }),
           onChange: () => toggleGroupSelection(names),
         }),
-        h('span', { className: 'pc-group-name' }, tr('第 {index} 组 · {count} 张', { index: sectionIndex + 1, count: names.length }))),
+        h('span', { className: 'pc-group-name' }, tr('第 {index} 组 共 {count} 张', { index: groupIndex + 1, count: names.length }))),
+        !ungrouped && groupAssignMode ? h('button', {
+          type: 'button', className: 'pc-btn small pc-group-target', disabled: selected.size === 0,
+          onClick: () => assignSelectionToGroup(groupIndex),
+        }, tr('到该组')) : null,
         h('span', { className: 'pc-group-rule', 'aria-hidden': 'true' })))
       }
       const gridChildren = [...groupHeaders, ...tiles]
@@ -2913,7 +3105,7 @@ window.__ModuleLoader__.load({
           loader.setDesired([], 0)
           return
         }
-        const layout = buildGridLayout(zoomIndex, viewport.w, images, similarGroups, placeholder, singleOffsetX)
+        const layout = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX)
         const visible = collectVisibleTiles(layout, viewport.scrollTop, viewport.h, Math.max(120, layout.tile * 2))
         const order = []
         const queued = new Set()
@@ -2934,7 +3126,7 @@ window.__ModuleLoader__.load({
         )
         const focusIndex = centerHit ? centerHit.index : (visible.length > 0 ? visible[Math.floor(visible.length / 2)].index : 0)
         loader.setDesired(tasks, focusIndex)
-      }, [loader, folder, images, similarGroups, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, viewport.scrollTop, viewport.scrollLeft, prefs.previewEdge, prefs.loadAllThumbnails])
+      }, [loader, folder, images, similarGroups, groupsVisible, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, viewport.scrollTop, viewport.scrollLeft, prefs.previewEdge, prefs.loadAllThumbnails])
       const loadSummary = loader.summary()
       const loadingDone = loadSummary.ready + loadSummary.error
       const isLoadingImages = loadSummary.active > 0 || loadSummary.queued > 0
@@ -3006,7 +3198,14 @@ window.__ModuleLoader__.load({
           h('div', { className: 'pc-group' },
             h('button', { type: 'button', className: 'pc-btn small', title: tr('全选 (Ctrl+A)'), 'aria-keyshortcuts': 'Control+A', disabled: images.length === 0, onClick: selectAll }, tr('全选'), h('kbd', { className: 'pc-key' }, 'Ctrl+A')),
             h('button', { type: 'button', className: 'pc-btn small', title: tr('全不选 (Esc)'), 'aria-keyshortcuts': 'Escape', disabled: selected.size === 0, onClick: clearSelection }, tr('全不选'), h('kbd', { className: 'pc-key' }, 'Esc')),
-            h('button', { type: 'button', className: 'pc-btn small', title: tr('按 dHash/aHash 指纹将相似图片分组（会重新读取全部图片，可能较慢）'), disabled: groupingDisabled, onClick: () => { void startGrouping() } }, icon('group', 14), tr('相似分组'))),
+            h('button', {
+              type: 'button', className: 'pc-btn small', title: groupingButtonTitle, disabled: groupingDisabled,
+              onClick: () => {
+                if (groupingAction === 'cancel') cancelGroupView()
+                else if (groupingAction === 'show') { void showSavedGroups() }
+                else { void startGrouping() }
+              },
+            }, icon('group', 14), groupingButtonLabel)),
           h('span', { className: 'pc-count', 'aria-live': 'polite' },
             selected.size > 0
               ? h('strong', null, tr('已选 {count} / {total} 张', { count: selected.size, total: images.length }))
@@ -3017,13 +3216,17 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'pc-icon-btn', title: tr('减少列数（放大）') + ' · Ctrl+滚轮', 'aria-label': tr('减少列数（放大）'), disabled: images.length === 0 || zoomIndex === ZOOM_LEVELS.length - 1, onClick: () => zoomAt(1, null) }, icon('plus', 17)))),
         h('div', { className: 'pc-toolrow pc-actionrow' },
           h('div', { className: 'pc-group pc-actiongroup' },
-            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('复制到筛选（新建 筛选_XX）'), onClick: () => runTransfer('copy', true) }, icon('copy', 14), tr('复制到筛选')),
-            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('移动到筛选（新建 筛选_XX）'), onClick: () => runTransfer('move', true) }, icon('move', 14), tr('移动到筛选')),
-            h('span', { className: 'pc-divider' }),
-            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('复制到…') + ' (Ctrl+C)', 'aria-keyshortcuts': 'Control+C', onClick: () => openTarget('copy') }, tr('复制到…'), h('kbd', { className: 'pc-key' }, 'Ctrl+C')),
-            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('移动到…') + ' (Ctrl+X)', 'aria-keyshortcuts': 'Control+X', onClick: () => openTarget('move') }, tr('移动到…'), h('kbd', { className: 'pc-key' }, 'Ctrl+X')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('复制到新筛选（新建 筛选_XX 文件夹）'), onClick: () => runTransfer('copy', true) }, icon('copy', 14), tr('复制到新筛选')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('复制到文件夹') + ' (Ctrl+C)', 'aria-keyshortcuts': 'Control+C', onClick: () => openTarget('copy') }, icon('copy', 14), tr('复制到文件夹'), h('kbd', { className: 'pc-key' }, 'Ctrl+C')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('移动到新筛选（新建 筛选_XX 文件夹）'), onClick: () => runTransfer('move', true) }, icon('move', 14), tr('移动到新筛选')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('移动到文件夹') + ' (Ctrl+X)', 'aria-keyshortcuts': 'Control+X', onClick: () => openTarget('move') }, icon('move', 14), tr('移动到文件夹'), h('kbd', { className: 'pc-key' }, 'Ctrl+X')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: !canEditGroups, title: tr('将选中图片移到新建的分组（放到最下方）'), onClick: createGroupFromSelection }, icon('group', 14), tr('分组到新组')),
+            h('button', {
+              type: 'button', className: 'pc-btn small' + (groupAssignMode ? ' primary' : ''), disabled: !canEditGroups,
+              title: tr(groupAssignMode ? '点击取消选择目标分组' : '选择后在目标分组横线处点击「到该组」'),
+              onClick: () => setGroupAssignMode((value) => !value),
+            }, icon('group', 14), tr('分组到指定组')),
             h('button', { type: 'button', className: 'pc-btn small danger', disabled: actionsDisabled, title: tr('移入回收站') + ' (Delete / Backspace)', 'aria-keyshortcuts': 'Delete Backspace', onClick: openRecycle }, icon('trash', 14), tr('移入回收站'), h('kbd', { className: 'pc-key' }, 'Del')),
-            h('span', { className: 'pc-divider' }),
             h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('拼接缩略图') + ' (Ctrl+S)', 'aria-keyshortcuts': 'Control+S', onClick: openStitch }, icon('stitch', 14), tr('拼接缩略图'), h('kbd', { className: 'pc-key' }, 'Ctrl+S')),
             h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('图片调整导出') + ' (Ctrl+Shift+S)', 'aria-keyshortcuts': 'Control+Shift+S', onClick: openAdjust }, icon('export', 14), tr('图片调整导出'), h('kbd', { className: 'pc-key' }, 'Ctrl+Shift+S'))))),
       job ? h('div', { className: 'pc-jobbar', role: 'status' },

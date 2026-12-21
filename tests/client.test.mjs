@@ -299,4 +299,12 @@ test('grouped grid layout adds headers and gaps, maps names to tiles, and keeps 
   assert.equal(shifted.positions[2].left, 500)
   assert.equal(helpers.layoutHitTest(shifted, 5, 40), null) // placeholder slot
   assert.equal(helpers.layoutHitTest(shifted, 305, 40).index, 0)
+
+  const partial = helpers.buildGridLayout(0, 1000, images, [['img_0', 'img_2']], 0, null)
+  assert.equal(partial.sections.length, 2)
+  assert.equal(partial.sections[0].groupIndex, 0)
+  assert.equal(partial.sections[0].ungrouped, false)
+  assert.equal(partial.sections[1].ungrouped, true)
+  assert.equal(partial.sections[1].groupIndex, null)
+  assert.deepEqual(partial.sections[1].indexes, [1, 3, 4, 5])
 })

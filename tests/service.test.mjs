@@ -5,7 +5,7 @@ import http from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, copyFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { ViewAndSelectorService, API_PREFIX, MUTATION_HEADER } from '../lib/service.js'
+import { ViewAndSelectorService, API_PREFIX, MUTATION_HEADER, GROUP_FILE_NAME } from '../lib/service.js'
 
 const hooks = (signal = new AbortController().signal) => ({ signal, progress() {} })
 
@@ -241,5 +241,42 @@ test('grouping job hashes real images in Python and returns groups plus per-file
     assert.equal(groupOf('icon.jpg'), groupOf('icon-copy.jpg'))
     assert.notEqual(groupOf('icon.jpg'), groupOf('a.png'))
     assert.deepEqual(finished.result.failed.map((item) => item.name).sort(), ['B.JPG', 'a.png'])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('grouping file persists, reads with the folder, and regrouping can be limited to ungrouped files', async () => {
+  const { root, folder } = await fixture()
+  try {
+    const icon = path.resolve('icon.jpg')
+    await copyFile(icon, path.join(folder, 'icon.jpg'))
+    await copyFile(icon, path.join(folder, 'icon-copy.jpg'))
+    await copyFile(icon, path.join(folder, 'icon-new.jpg'))
+    const service = new ViewAndSelectorService()
+    const first = await service.listFolder(folder)
+    assert.equal(first.grouping.exists, false)
+
+    const saved = await service.saveGrouping(folder, [['icon.jpg', 'icon-copy.jpg'], ['missing.jpg']])
+    assert.equal(saved.exists, true)
+    assert.deepEqual(saved.groups, [['icon.jpg', 'icon-copy.jpg']])
+    const file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))
+    assert.equal(file.version, 1)
+    assert.deepEqual(file.groups, [['icon.jpg', 'icon-copy.jpg']])
+    assert.ok(file.updatedAt)
+
+    const second = await service.listFolder(folder)
+    assert.equal(second.grouping.exists, true)
+    assert.deepEqual(second.grouping.groups, [['icon.jpg', 'icon-copy.jpg']])
+    const listedNames = new Set(second.images.map((item) => item.name))
+    const groupedNames = new Set(second.grouping.groups.flat())
+    assert.deepEqual([...listedNames].filter((name) => !groupedNames.has(name)).sort(), ['B.JPG', 'a.png', 'icon-new.jpg'])
+
+    const job = service.startGroupingJob({ folder, files: ['icon-new.jpg'], total: 1 })
+    const finished = await service.waitForJob(job.id)
+    assert.equal(finished.status, 'done')
+    assert.equal(finished.result.total, 1)
+    assert.deepEqual(finished.result.groups, [['icon-new.jpg']])
+    await service.saveGrouping(folder, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
+    const third = await service.listFolder(folder)
+    assert.deepEqual(third.grouping.groups, [['icon.jpg', 'icon-copy.jpg'], ['icon-new.jpg']])
   } finally { await rm(root, { recursive: true, force: true }) }
 })
