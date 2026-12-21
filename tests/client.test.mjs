@@ -1,0 +1,263 @@
+// 客户端 bundle 的静态自测：node --test tests/client.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const root = path.resolve(here, '..')
+const source = readFileSync(path.join(root, 'client.js'), 'utf8')
+
+function loadFactory() {
+  let definition
+  const window = { __ModuleLoader__: { load(value) { definition = value } } }
+  new Function('window', source)(window)
+  assert.ok(definition, 'bundle must call window.__ModuleLoader__.load')
+  const fakeReact = {
+    createElement() { return null },
+    useState() { return [undefined, () => {}] },
+    useEffect() {}, useRef() { return { current: null } }, useMemo(fn) { return fn() },
+    useLayoutEffect() {}, useCallback(fn) { return fn },
+  }
+  return { definition, fakeReact }
+}
+
+test('client bundle registers under package name and exposes slots/locale injection', () => {
+  const { definition, fakeReact } = loadFactory()
+  assert.equal(definition.id, 'dsh-photo-curator')
+  assert.equal(typeof definition.factory, 'function')
+  const exports = definition.factory(() => fakeReact)
+  assert.equal(exports.name, 'photo-curator')
+  assert.deepEqual(exports.inject, ['slots', 'locale'])
+  assert.equal(typeof exports.apply, 'function')
+  assert.ok(exports.__i18n)
+})
+
+test('client dictionaries are balanced and every static tr() key exists', () => {
+  const { definition, fakeReact } = loadFactory()
+  const exports = definition.factory(() => fakeReact)
+  const { EN, ZH } = exports.__i18n
+  assert.deepEqual(Object.keys(ZH).sort(), Object.keys(EN).sort())
+  for (const key of Object.keys(EN)) assert.equal(ZH[key], key)
+  const used = []
+  const re = /\btr\('((?:[^'\\]|\\.)*)'/g
+  let match
+  while ((match = re.exec(source)) !== null) {
+    try {
+      const key = Function("'use strict'; return '" + match[1] + "'")()
+      used.push(key)
+    } catch { /* ignore non-static fragments */ }
+  }
+  const missing = [...new Set(used)].filter((key) => !(key in EN))
+  assert.deepEqual(missing, [], 'tr() keys missing from EN: ' + missing.join(' | '))
+})
+
+test('theme variables are only DSH alias tokens plus the frame clearance variable', () => {
+  const { definition, fakeReact } = loadFactory()
+  const exports = definition.factory(() => fakeReact)
+  assert.ok(exports)
+  const vars = [...new Set([...source.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]))]
+  const illegal = vars.filter((name) => !name.startsWith('--dsw-alias-') && name !== '--dsh-frame-top-clearance')
+  assert.deepEqual(illegal, [])
+})
+
+test('client never imports Harness Client packages as a module or touches document.body outside its modal portal', () => {
+  assert.doesNotMatch(source, /require\(['"]@deepseek-ai\/dsh-client/)
+  assert.doesNotMatch(source, /document\.body/)
+  assert.doesNotMatch(source, /createRoot\(/)
+})
+
+function loaderHarness() {
+  const { definition, fakeReact } = loadFactory()
+  const exports = definition.factory(() => fakeReact)
+  return exports.__loader.ImageLoadController
+}
+
+function makeTask(index, kind = 'thumb') {
+  return {
+    key: `k${index}`, kind, folder: 'F', name: `${index}.jpg`, version: 'v', edge: kind === 'image' ? 0 : 1280, index,
+    url: `mock://${kind}/${index}`,
+  }
+}
+
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await Promise.resolve()
+}
+
+function installDeferredFetch() {
+  const oldFetch = globalThis.fetch
+  const oldCreate = URL.createObjectURL
+  const oldRevoke = URL.revokeObjectURL
+  const calls = []
+  const pending = []
+  const aborted = []
+  const revoked = []
+  globalThis.fetch = (url, { signal } = {}) => {
+    calls.push(url)
+    return new Promise((resolve, reject) => {
+      const entry = { url, resolve, reject }
+      pending.push(entry)
+      if (signal) {
+        signal.addEventListener('abort', () => {
+          const index = pending.indexOf(entry)
+          if (index >= 0) pending.splice(index, 1)
+          aborted.push(url)
+          const error = new Error('aborted')
+          error.name = 'AbortError'
+          reject(error)
+        }, { once: true })
+      }
+    })
+  }
+  URL.createObjectURL = (blob) => `blob:${blob.tag}`
+  URL.revokeObjectURL = (url) => { revoked.push(url) }
+  const resolveNext = async () => {
+    const entry = pending.shift()
+    assert.ok(entry, 'a pending fetch should exist')
+    entry.resolve({ ok: true, blob: async () => ({ tag: entry.url }) })
+    await settle()
+  }
+  const restore = () => {
+    globalThis.fetch = oldFetch
+    URL.createObjectURL = oldCreate
+    URL.revokeObjectURL = oldRevoke
+  }
+  return { calls, pending, aborted, revoked, resolveNext, restore }
+}
+
+test('ImageLoadController publishes each decoded image progressively with bounded preview workers', async () => {
+  const ImageLoadController = loaderHarness()
+  const harness = installDeferredFetch()
+  let notifications = 0
+  try {
+    const controller = new ImageLoadController(() => { notifications += 1 })
+    controller.configure({ previewWorkers: 2, hqWorkers: 1, previewCacheSize: 8, loadAllThumbnails: false })
+    controller.setDesired([0, 1, 2, 3, 4, 5].map((index) => makeTask(index)), 0)
+    assert.equal(controller.active.size, 2, 'only the configured number of preview workers may run')
+    assert.deepEqual(harness.calls, ['mock://thumb/0', 'mock://thumb/1'])
+
+    // 1 号图片先完成：必须立刻变为 ready 并产生一个可显示的 URL，其他图片仍在加载。
+    const first = harness.pending.find((item) => item.url === 'mock://thumb/1')
+    first.resolve({ ok: true, blob: async () => ({ tag: 'first' }) })
+    await settle()
+    assert.equal(controller.getDisplay('k1').state, 'ready')
+    assert.equal(controller.getDisplay('k1').url, 'blob:first')
+    assert.equal(controller.getDisplay('k0').state, 'loading')
+    assert.ok(controller.summary().ready >= 1)
+    assert.ok(harness.calls.includes('mock://thumb/2'), 'a finished worker immediately pulls the next queued image')
+    assert.ok(!harness.calls.includes('mock://thumb/5'), 'queued images beyond the worker limit must wait')
+    assert.ok(notifications > 0)
+
+    for (let guard = 0; guard < 30 && controller.summary().ready < 6; guard += 1) {
+      await harness.resolveNext()
+      assert.ok(controller.active.size <= 2, 'active preview loads never exceed the configured worker count')
+    }
+    const summary = controller.summary()
+    assert.equal(summary.ready, 6)
+    assert.equal(summary.active, 0)
+    assert.equal(summary.queued, 0)
+    assert.equal(controller.queue.length, 0)
+  } finally { harness.restore() }
+})
+
+test('ImageLoadController aborts out-of-view loads and reuses the freed workers', async () => {
+  const ImageLoadController = loaderHarness()
+  const harness = installDeferredFetch()
+  try {
+    const controller = new ImageLoadController(() => {})
+    controller.configure({ previewWorkers: 2, hqWorkers: 1, previewCacheSize: 80 })
+    controller.setDesired([0, 1, 2, 3, 4, 5].map((index) => makeTask(index)), 0)
+    assert.deepEqual(harness.calls, ['mock://thumb/0', 'mock://thumb/1'])
+    controller.setDesired([10, 11, 12].map((index) => makeTask(index)), 10)
+    assert.deepEqual(harness.aborted.sort(), ['mock://thumb/0', 'mock://thumb/1'])
+    assert.deepEqual(harness.calls.slice(-2), ['mock://thumb/10', 'mock://thumb/11'])
+    assert.equal(controller.active.size, 2)
+    await harness.resolveNext()
+    await harness.resolveNext()
+    assert.equal(controller.getDisplay('k10').state, 'ready')
+    assert.equal(controller.getDisplay('k11').state, 'ready')
+    assert.ok(harness.calls.includes('mock://thumb/12'))
+  } finally { harness.restore() }
+})
+
+test('ImageLoadController uses the smaller full-quality worker pool and evicts non-visible cache entries', async () => {
+  const ImageLoadController = loaderHarness()
+  const harness = installDeferredFetch()
+  try {
+    const controller = new ImageLoadController(() => {})
+    controller.configure({ previewWorkers: 8, hqWorkers: 1, previewCacheSize: 8 })
+    controller.setDesired([0, 1, 2].map((index) => makeTask(index, 'image')), 0)
+    assert.equal(controller.active.size, 1, 'exactly one full-quality worker is active')
+    assert.deepEqual(harness.calls, ['mock://image/0'])
+
+    controller.setDesired([100, 101, 102, 103, 104, 105, 106, 107, 108, 109].map((index) => makeTask(index)), 0)
+    for (let guard = 0; guard < 20 && controller.summary().ready < 10; guard += 1) await harness.resolveNext()
+    assert.equal(controller.summary().ready, 10)
+    assert.equal(controller.entries.size, 10, 'desired entries are not evicted while still visible')
+    controller.setDesired([], 0)
+    assert.equal(controller.entries.size, 8, 'non-visible thumbnails above the cache limit are evicted')
+    assert.ok(harness.revoked.length >= 2)
+  } finally { harness.restore() }
+})
+
+test('wheelScrollDelta moves one preview row when the viewport is taller than a tile, otherwise a fixed 45px step', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { wheelScrollDelta } = definition.factory(() => fakeReact).__helpers
+
+  // 视图区高于一行图片：每档滚轮正好移动一行（一格高度）。
+  assert.equal(wheelScrollDelta(700, 200, 100, 0), 200)
+  assert.equal(wheelScrollDelta(700, 200, -100, 0), -200)
+  assert.equal(wheelScrollDelta(700, 200, 200, 0), 400)
+  assert.equal(wheelScrollDelta(700, 200, 3, 1), 200) // line-mode wheel notch
+
+  // 图片高度 >= 视图区高度：固定 45px/档。
+  assert.equal(wheelScrollDelta(320, 320, 100, 0), 45)
+  assert.equal(wheelScrollDelta(300, 320, -100, 0), -45)
+  assert.equal(wheelScrollDelta(300, 320, -200, 0), -90)
+
+  // 触控板/高精度滚轮的细小像素增量按比例平滑滚动。
+  assert.equal(wheelScrollDelta(700, 200, 10, 0), 20)
+  assert.equal(wheelScrollDelta(300, 320, 10, 0), 4.5)
+  assert.equal(wheelScrollDelta(700, 200, 0, 0), 0)
+})
+
+test('tileMetrics reserves placeholder grid slots and clamps the single-column horizontal offset', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { tileMetrics } = definition.factory(() => fakeReact).__helpers
+  const grid = tileMetrics(1, 1000, 17, 5)
+  assert.equal(grid.cols, 8)
+  assert.equal(grid.tile, 125)
+  assert.equal(grid.rows, Math.ceil((17 + 5) / 8))
+  assert.equal(grid.contentHeight, grid.rows * 125)
+  const oneCol = tileMetrics(8, 1000, 10, 0)
+  assert.equal(oneCol.tile, 580)
+  assert.equal(oneCol.offsetX, 210)
+  assert.equal(tileMetrics(8, 1000, 10, 0, 100).offsetX, 100)
+  assert.equal(tileMetrics(8, 1000, 10, 0, 999).offsetX, 420)
+})
+
+test('toolbar removes the standalone Open button, tiles its action row, and exposes shortcut tooltips', () => {
+  assert.doesNotMatch(source, /tr\('打开'\)/)
+  assert.match(source, /className: 'pc-toolrow pc-actionrow'/)
+  assert.match(source, /\.pc-actionrow \.pc-btn \{ flex: 1 1 0;/)
+  assert.match(source, /title: tr\('全选 \(Ctrl\+A\)'\)/)
+  assert.match(source, /title: tr\('全不选 \(Esc\)'\)/)
+  assert.match(source, /title: tr\('按文件名匹配 \(Enter\)'\)/)
+  assert.match(source, /'aria-keyshortcuts': 'Control\+Shift\+S'/)
+  assert.match(source, /className: 'pc-key'/)
+  assert.match(source, /h\('kbd', \{ className: 'pc-key' \}, 'Ctrl\+C'\)/)
+  assert.match(source, /className: 'pc-toolrow pc-matchrow'/)
+  assert.match(source, /\.pc-matchrow \.pc-match \{ flex: 1 1 auto;/)
+  assert.match(source, /\.pc-matchrow \.pc-count \{ flex: 0 0 178px;/)
+})
+
+test('single-column zoom text adds the percent sign exactly once', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { formatPercent } = definition.factory(() => fakeReact).__helpers
+  assert.equal(formatPercent(1), '100%')
+  assert.equal(formatPercent(0.58), '58%')
+  assert.match(source, /'1 列 · \{pct\}': '1 column · \{pct\}'/)
+  assert.doesNotMatch(source, /'1 列 · \{pct\}%'/)
+})

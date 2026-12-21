@@ -1,0 +1,2813 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-photo-curator',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useEffect, useRef, useMemo, useLayoutEffect, useCallback } = React
+
+    const NS = 'photoCurator'
+    const PANEL_ID = 'photo-curator'
+    const API_PREFIX = '/photo-curator/api'
+    const PREFS_KEY = 'dsh-photo-curator:prefs:v1'
+    const MIN_COLUMNS = 10
+    const WHEEL_FIXED_STEP = 45
+    const ZOOM_LEVELS = [0.10, 0.12, 0.145, 0.175, 0.21, 0.255, 0.31, 0.47, 0.58, 0.82, 1.00, 1.25, 1.55, 1.90, 2.40, 3.00, 4.00]
+    const SINGLE_COLUMN_ZOOM_INDEX = ZOOM_LEVELS.findIndex((zoom) => zoom >= 0.55)
+    const DEFAULT_PREFS = {
+      prefsVersion: 2, lastFolder: '', zoomIndex: 0, previewEdge: 1280,
+      previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80, loadAllThumbnails: false,
+      exportFormat: 'jpg', exportMaxMB: '', exportLongEdge: '', lastOutputDir: '', recentFolders: [],
+    }
+
+    // 浏览器端文案以中文原文为 key；en 提供英文，zh 直接从 en 的 key 生成。
+    // 未列入 EN 的 key 会原样显示中文，仍然可读。
+    const EN = {
+      '选片助手': 'Photo Curator',
+      '浏览、勾选、整理与导出，一个工作台完成。': 'Browse, pick, organize, and export in one workbench.',
+      '图片文件夹路径': 'Image folder path',
+      '例如 D:\\Photos\\旅行 或 /home/me/photos': 'e.g. D:\\Photos\\trip or /home/me/photos',
+      '打开': 'Open',
+      '选择文件夹…': 'Choose folder…',
+      '图像服务就绪': 'Imaging service ready',
+      '环境未就绪': 'Setup needed',
+      '设置': 'Settings',
+      '共 {total} 张 · 普通 {common} · RAW {raw}': '{total} images · {common} standard · {raw} RAW',
+      '按文件名匹配，多个用逗号分隔': 'Match filenames, separated by commas',
+      '匹配': 'Match',
+      '全选': 'Select all',
+      '全不选': 'Clear',
+      '已选 {count} / {total} 张': '{count} of {total} selected',
+      '未选择': 'None selected',
+      '减少列数（放大）': 'Zoom in (fewer columns)',
+      '增加列数（缩小）': 'Zoom out (more columns)',
+      '放大': 'Zoom in',
+      '缩小': 'Zoom out',
+      '复制到筛选': 'Copy to new filter folder',
+      '移动到筛选': 'Move to new filter folder',
+      '复制到…': 'Copy to…',
+      '移动到…': 'Move to…',
+      '移入回收站': 'Move to Recycle Bin',
+      '拼接缩略图': 'Stitch thumbnails',
+      '图片调整导出': 'Adjust & export',
+      '正在读取文件夹…': 'Reading folder…',
+      '还没有打开图片文件夹': 'No folder open',
+      '在上方粘贴或选择图片文件夹，按 Enter 开始读取。': 'Paste or choose an image folder above, then press Enter to load it.',
+      '粘贴或输入图片文件夹路径，按 Enter 开始读取': 'Paste or type an image folder path, then press Enter to load it.',
+      '按文件名匹配 (Enter)': 'Match filenames (Enter)',
+      '全选 (Ctrl+A)': 'Select all (Ctrl+A)',
+      '全不选 (Esc)': 'Clear selection (Esc)',
+      '选择图片文件夹': 'Choose an image folder',
+      '打开设置': 'Open settings',
+      '重新检测 Python/Pillow/rawpy 环境': 'Recheck the Python/Pillow/rawpy environment',
+      '关闭 (Esc)': 'Close (Esc)',
+      '取消当前任务': 'Cancel the current task',
+      '复制到筛选（新建 筛选_XX）': 'Copy to a new 筛选_XX folder',
+      '移动到筛选（新建 筛选_XX）': 'Move to a new 筛选_XX folder',
+      '新建目录': 'New folder',
+      'Ctrl + 滚轮缩放 · 双击图片放大单列': 'Ctrl + wheel to zoom · double-click an image for single-column view',
+      '单击勾选 · Shift+单击范围选择 · 双击放大单列': 'Click to select · Shift+click for range · Double-click to zoom to one column',
+      '此文件夹没有受支持的图片': 'No supported images in this folder',
+      '支持 JPG、PNG、BMP、GIF、TIFF、WEBP 与常见 RAW 格式。': 'Supports JPG, PNG, BMP, GIF, TIFF, WEBP, and common RAW formats.',
+      '重新检测': 'Check again',
+      '关闭': 'Close',
+      '确定': 'OK',
+      '取消': 'Cancel',
+      '保存设置': 'Save settings',
+      '还原': 'Reset',
+      '开始导出': 'Start export',
+      '还原为初始': 'Reset to original',
+      '已选': 'Selected',
+      '未选': 'Not selected',
+      '读取失败': 'Failed to load',
+      'RAW': 'RAW',
+      'Ctrl + 滚轮缩放': 'Ctrl + wheel to zoom',
+      '取消任务': 'Cancel task',
+      '任务已取消': 'Task cancelled',
+      '任务失败': 'Task failed',
+      '没有选中图片，请先勾选或按文件名匹配。': 'No images selected. Pick some or match by filename first.',
+      '请先打开图片文件夹。': 'Open an image folder first.',
+      '当前环境没有可用的文件夹选择器，请直接输入路径。': 'No folder picker is available here. Type a path instead.',
+      '已有任务正在进行，请稍候。': 'Another task is running. Please wait.',
+      '未匹配：{names}': 'Unmatched: {names}',
+      '已处理 {count} / {total} 个文件': 'Processed {count} of {total} files',
+      '1 列 · {pct}': '1 column · {pct}',
+      '{cols} 列': '{cols} columns',
+      '复制': 'Copy',
+      '移动': 'Move',
+      '文件名': 'File name',
+      '留空表示按最高品质导出': 'Empty = highest quality',
+      '没有匹配到文件': 'No files matched',
+      '文件名匹配未找到任何文件。': 'Filename matching found no files.',
+      '无法读取完整图片：{name}': 'Could not load the full image: {name}',
+      // settings
+      '缩略图最长边': 'Thumbnail max edge',
+      '缩略图按此尺寸降采样加载；越大越清晰，也更占内存。': 'Thumbnails are downscaled to this edge; larger is sharper and uses more memory.',
+      '默认导出格式': 'Default export format',
+      '默认文件大小上限（MB）': 'Default size limit (MB)',
+      '留空表示按最高品质导出。': 'Leave empty for highest quality.',
+      '默认长边像素（批量导出）': 'Default long edge (batch export)',
+      '留空表示不调整分辨率。': 'Leave empty to keep the original resolution.',
+      '图像服务': 'Imaging service',
+      'Python': 'Python',
+      'Pillow': 'Pillow',
+      'RAW 解码（rawpy）': 'RAW decoding (rawpy)',
+      '未安装': 'not installed',
+      '正常': 'OK',
+      '普通图片可用 · RAW 未启用': 'Standard images ready · RAW disabled',
+      '未安装 rawpy：RAW 图片无法解码，普通图片可正常使用。': 'rawpy is not installed: RAW images cannot be decoded, but standard images work normally.',
+      '需要 rawpy 才能读取 RAW': 'rawpy is required to read RAW files',
+      '变换': 'Transform',
+      '缩放 (%)': 'Scale (%)',
+      '旋转 (°)': 'Rotation (°)',
+      '中心 X': 'Center X',
+      '中心 Y': 'Center Y',
+      '可直接输入缩放、旋转和中心坐标，与拖动预览等效。': 'Enter scale, rotation, and center coordinates directly; equivalent to dragging the preview.',
+      '成功 {succeeded} · 跳过 {skipped} · 失败 {failed}（共 {total} 项）': 'Succeeded {succeeded} · skipped {skipped} · failed {failed} (of {total})',
+      '已完成的更改不会回滚。': 'Completed changes are not rolled back.',
+      '正在取消…': 'Cancelling…',
+      '无法获取任务状态，正在重试…': 'Could not read task status. Retrying…',
+      '环境正常；缩略图、搬运与导出均可用。': 'Ready; thumbnails, file operations, and exports are available.',
+      'RAW 解码不可用，普通图片仍可正常使用。': 'RAW decoding is unavailable; standard images still work.',
+      '未找到 Python 或 Pillow。请安装 Python 3.10+ 与 Pillow，或在插件配置里设置 pythonPath。': 'Python or Pillow was not found. Install Python 3.10+ and Pillow, or set pythonPath in the plugin config.',
+      '重新检测环境': 'Recheck environment',
+      '插件偏好保存在浏览器本地，不影响全局 DSH 配置。': 'These preferences are stored locally in this browser, not in global DSH configuration.',
+      '预览并行数': 'Preview workers',
+      '完整画质并行数': 'Full-quality workers',
+      '缩略图缓存数量': 'Thumbnail cache size',
+      '打开文件夹后加载全部缩略图': 'Load all thumbnails after opening',
+      '网格缩略图默认 4 个并行、完整画质默认 2 个并行；数值越大越快，占用的内存也越多。': 'Grid previews default to 4 workers and full-quality loads to 2; higher values are faster but use more memory.',
+      '按 CPU 核心数限制时以本机核心数为上限。': 'When capped by CPU cores, the local core count is the upper bound.',
+      '默认 80；超出后优先淘汰离可视区域最远的缩略图。': 'Default 80; the farthest thumbnails from the viewport are evicted first.',
+      '适合小文件夹或希望滚动时不再解码的场景；会保留全部缩略图到内存。': 'Good for small folders or avoiding re-decodes while scrolling; keeps all thumbnails in memory.',
+      '完整画质缓存最多保留 3 张。': 'Up to 3 full-quality images are kept in memory.',
+      '正在加载 {done} / {total} 张缩略图': 'Loading {done} of {total} thumbnails',
+      '正在加载 {done} / {total} 张完整图片': 'Loading {done} of {total} full-quality images',
+      '预览并行数需为 1–8 的整数。': 'Preview workers must be an integer from 1 to 8.',
+      '完整画质并行数需为 1–4 的整数。': 'Full-quality workers must be an integer from 1 to 4.',
+      '缩略图缓存数量需为 8–2000 的整数。': 'Thumbnail cache size must be an integer from 8 to 2000.',
+      // target folder
+      '复制到指定文件夹': 'Copy to folder',
+      '移动到指定文件夹': 'Move to folder',
+      '目标文件夹': 'Destination folder',
+      '输入或选择目标文件夹；不存在的文件夹会自动创建。同名文件会跳过，不覆盖。': 'Enter or choose a destination; missing folders are created. Files with the same name are skipped, never overwritten.',
+      '请选择目标文件夹。': 'Choose a destination folder.',
+      '目标文件夹不能与当前文件夹相同。': 'The destination cannot be the current folder.',
+      // recycle
+      '确定将选中的 {count} 个文件移入系统回收站吗？': 'Move the {count} selected files to the system Recycle Bin?',
+      '可在系统回收站中恢复；DSH 选片助手不会永久删除它们。': 'You can restore them from the Recycle Bin; Photo Curator does not permanently delete them.',
+      // stitch
+      '将把 {count} 张选中图片按当前网格的 {cols} 列拼接，总宽 3840px，并在底部保留原作署名。': 'Stitches {count} selected images into {cols} columns at 3840px wide, keeping the original credit line at the bottom.',
+      '预计尺寸：{w} × {h} 像素': 'Estimated size: {w} × {h} px',
+      '输出格式': 'Output format',
+      '输出文件夹': 'Output folder',
+      '文件名（不含后缀）': 'File name (without extension)',
+      '同名文件会自动追加 (1)、(2)…，不会覆盖。': 'Existing files get (1), (2)…; nothing is overwritten.',
+      '拼接图尺寸过大（{w} × {h}）。请减少选中数量，或增加列数后再导出。': 'Stitched image is too large ({w} × {h}). Select fewer images or use more columns.',
+      '例如 旅行_精选': 'e.g. trip_selects',
+      // batch
+      '批量图片调整导出': 'Batch adjust & export',
+      '已选 {count} 张图片。文件名沿用原文件名，同名自动追加序号。': '{count} images selected. Output keeps original filenames, adding a suffix on conflict.',
+      '长边像素': 'Long edge (px)',
+      '留空保持原分辨率；输入后每张图的最长边缩放到该值。': 'Leave empty to keep the resolution, or scale each image so its long edge matches this value.',
+      '文件大小上限（MB）': 'Size limit (MB)',
+      'JPG 通过品质控制体积；PNG 无损，忽略该限制。': 'JPEG uses quality to approach this limit; PNG is lossless and ignores it.',
+      '请输入正整数。': 'Enter a positive integer.',
+      '文件大小请输入正数（MB）。': 'Size limit must be a positive number in MB.',
+      '请输入输出文件夹。': 'Enter an output folder.',
+      // single export
+      '单张图片调整导出': 'Adjust & export one image',
+      '分辨率': 'Resolution',
+      '宽': 'Width',
+      '高': 'Height',
+      '等比': 'Lock aspect',
+      '取消等比后可分别设置宽高，导出区域会同步改变长宽比。': 'Unlock to set width and height separately; the export area follows the new aspect ratio.',
+      '切片': 'Slices',
+      'X 数量': 'X count',
+      'X 间隔': 'X gap',
+      'Y 数量': 'Y count',
+      'Y 间隔': 'Y gap',
+      '数量 ≥ 1，间隔 ≥ 0（单位 px）；默认 1×1 即不切分。': 'Counts ≥ 1, gaps ≥ 0 (px); the default 1×1 does not slice.',
+      '目标格式': 'Target format',
+      '文件大小': 'File size',
+      '不超过': 'Up to',
+      '留空则按最高品质导出': 'Empty = highest quality',
+      '输出文件': 'Output file',
+      '文件夹': 'Folder',
+      '请选择输出文件夹。': 'Choose an output folder.',
+      '同名文件自动追加序号；切片时会在输出文件夹下新建以原图命名的子文件夹。': 'Existing names get a suffix; when slicing, a subfolder named after the source image is created inside the output folder.',
+      '分辨率请输入正整数。': 'Width and height must be positive integers.',
+      '切片数量需 ≥1，间隔需 ≥0。': 'Slice counts must be ≥ 1 and gaps ≥ 0.',
+      '切片间隔过大，单张尺寸不足 1px，请减小间隔或数量。': 'Slice gaps are too large: each piece would be under 1px. Reduce gaps or counts.',
+      '请输入文件名。': 'Enter a file name.',
+      '文件名不能包含 \\ / : * ? " < > | 字符。': 'A file name cannot contain \\ / : * ? " < > |.',
+      '原图未完全覆盖导出图': 'The source does not fully cover the export area',
+      '原图已覆盖导出图': 'The source covers the export area',
+      '未覆盖区域将以白色填充。': 'Uncovered areas will be filled white.',
+      '未覆盖区域将显示为透明底色。': 'Uncovered areas will be transparent.',
+      '原图未完全覆盖导出图。是否仍要导出？': 'The source does not fully cover the export area. Export anyway?',
+      '仍然导出': 'Export anyway',
+      '正在加载完整图片…': 'Loading full-resolution image…',
+      '拖动四角锚点：缩放 / 拖动四边中点：旋转 / 左键拖动：移动图片 / 滚轮：缩放查看 / 右键拖动：移动查看范围': 'Drag corners to scale · drag edge midpoints to rotate · left-drag to move the image · wheel to zoom · right-drag to pan the view',
+      '导出区域': 'Export area',
+      // outcome
+      '操作完成': 'Done',
+      '导出完成': 'Export complete',
+      '复制完成': 'Copy complete',
+      '移动完成': 'Move complete',
+      '目标文件夹：{path}': 'Destination: {path}',
+      '已导出 {count} 张图片到：': 'Exported {count} images to:',
+      '{verb}完成：{count} 个文件': '{verb} complete: {count} files',
+      '跳过 {count} 个同名文件（未覆盖）：': 'Skipped {count} name conflicts (not overwritten):',
+      '失败 {count} 个：': 'Failed: {count}',
+      '在文件管理器中打开': 'Open in file manager',
+      '在选片助手中打开': 'Open in Photo Curator',
+      '输出文件：{path}': 'Output file: {path}',
+      '已有 {count} 项未显示。': '{count} more not shown.',
+      '文件列表': 'Files',
+      '刚才的任务已结束。': 'The task has finished.',
+      // job titles
+      '正在复制 {count} 个文件': 'Copying {count} files',
+      '正在移动 {count} 个文件': 'Moving {count} files',
+      '正在移入回收站（{count} 个文件）': 'Moving {count} files to Recycle Bin',
+      '正在拼接 {count} 张缩略图': 'Stitching {count} thumbnails',
+      '正在导出 {count} 张图片': 'Exporting {count} images',
+      '正在导出单张图片': 'Exporting the edited image',
+      '正在处理…': 'Working…',
+      '操作失败': 'Operation failed',
+    }
+    const ZH = Object.fromEntries(Object.keys(EN).map((key) => [key, key]))
+    let clientCtx = null
+    let currentTranslator = null
+
+    function tr(key, params) {
+      let text = key
+      if (currentTranslator) {
+        try { text = currentTranslator(key, params) } catch { text = key }
+      } else if (EN[key]) {
+        text = EN[key]
+      }
+      if (!params) return text
+      return String(text).replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match))
+    }
+
+    function readPrefs() {
+      try {
+        const raw = window.localStorage.getItem(PREFS_KEY)
+        const parsed = raw ? JSON.parse(raw) : null
+        if (parsed && typeof parsed === 'object') {
+          const merged = { ...DEFAULT_PREFS, ...parsed }
+          // 旧版默认值 768；无版本号的旧偏好升级到 README 约定的 1280 默认预览最长边。
+          if (!parsed.prefsVersion) {
+            if (Number(parsed.previewEdge) === 768) merged.previewEdge = 1280
+            merged.prefsVersion = 2
+          }
+          return merged
+        }
+      } catch { /* ignore corrupted local preferences */ }
+      return { ...DEFAULT_PREFS }
+    }
+
+    function writePrefs(prefs) {
+      try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)) } catch { /* storage may be disabled */ }
+    }
+
+    function apiUrl(sub, params = {}) {
+      const search = new URLSearchParams()
+      for (const [key, value] of Object.entries(params)) {
+        if (value === undefined || value === null || value === '') continue
+        search.set(key, String(value))
+      }
+      const qs = search.toString()
+      return API_PREFIX + sub + (qs ? '?' + qs : '')
+    }
+
+    async function api(sub, { method = 'GET', body, signal } = {}) {
+      const options = { method, signal, headers: {} }
+      if (body !== undefined) {
+        options.method = 'POST'
+        options.headers['content-type'] = 'application/json'
+        options.headers['x-photo-curator'] = '1'
+        options.body = JSON.stringify(body)
+      }
+      const response = await fetch(API_PREFIX + sub, options)
+      let data = null
+      try { data = await response.json() } catch { data = null }
+      if (!response.ok || !data || data.ok === false) {
+        const message = (data && data.error) || ('HTTP ' + response.status)
+        const error = new Error(message)
+        error.status = response.status
+        if (data && data.code) error.code = data.code
+        throw error
+      }
+      return data
+    }
+
+    function clamp(value, low, high) {
+      return Math.max(low, Math.min(high, value))
+    }
+
+    function baseName(folder) {
+      const parts = String(folder || '').replace(/[\\/]+$/, '').split(/[\\/]/)
+      return parts[parts.length - 1] || folder || ''
+    }
+
+    function trimPathEnd(value) {
+      const text = String(value || '').trim()
+      if (text === '/' || /^[A-Za-z]:[\\/]$/.test(text)) return text
+      return text.replace(/[\\/]+$/, '')
+    }
+
+    function samePathText(left, right) {
+      const a = trimPathEnd(left)
+      const b = trimPathEnd(right)
+      if (a === '' || b === '') return false
+      const windowsStyle = /^[A-Za-z]:/.test(a) || /^[A-Za-z]:/.test(b) || a.includes('\\') || b.includes('\\')
+      return windowsStyle ? a.toLowerCase() === b.toLowerCase() : a === b
+    }
+
+    function parentPath(folder) {
+      const text = trimPathEnd(folder)
+      const index = Math.max(text.lastIndexOf('\\'), text.lastIndexOf('/'))
+      if (index < 0) return ''
+      if (index === 0) return text[0]
+      let parent = text.slice(0, index)
+      if (/^[A-Za-z]:$/.test(parent)) parent += text[index]
+      return parent
+    }
+
+    function fileStem(name) {
+      return String(name || '').replace(/\.[^.]+$/, '')
+    }
+
+    function nowStamp() {
+      const d = new Date()
+      const p = (n, w = 2) => String(n).padStart(w, '0')
+      return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+    }
+
+    function zoomColumns(index) {
+      const z = ZOOM_LEVELS[clamp(index, 0, ZOOM_LEVELS.length - 1)]
+      if (z >= 0.55) return 1
+      if (z >= 0.30 && z < 0.40) return 3
+      if (z >= 0.40 && z < 0.55) return 2
+      return Math.max(1, Math.round(MIN_COLUMNS / (z / 0.10)))
+    }
+
+    function tileMetrics(index, viewportW, count, placeholder = 0, singleOffset = null) {
+      const cols = zoomColumns(index)
+      const z = ZOOM_LEVELS[clamp(index, 0, ZOOM_LEVELS.length - 1)]
+      const width = Math.max(1, Math.round(viewportW || 0))
+      const tile = cols === 1 ? Math.max(1, Math.floor(width * z)) : Math.max(1, Math.floor(width / cols))
+      const requestedOffset = singleOffset === null || singleOffset === undefined
+        ? Math.floor((width - tile) / 2)
+        : Math.round(singleOffset)
+      const offsetX = cols === 1 ? clamp(requestedOffset, 0, Math.max(0, width - tile)) : 0
+      const contentWidth = cols === 1 ? Math.max(width, tile) : cols * tile
+      const rows = Math.ceil((count + placeholder) / cols)
+      return { cols, tile, offsetX, contentWidth, rows, contentHeight: rows * tile, z }
+    }
+
+    // 普通滚轮步长：视图区高度大于单格图片高度时按“一行”翻动，否则固定 45px/档。
+    function wheelScrollDelta(viewportHeight, imageHeight, deltaY, deltaMode = 0) {
+      const absolute = Math.abs(deltaY)
+      if (absolute === 0) return 0
+      const oneRow = viewportHeight > imageHeight
+      const direction = deltaY > 0 ? 1 : -1
+      const largeStep = oneRow ? imageHeight : WHEEL_FIXED_STEP
+      if (deltaMode === 0 && absolute < 50) {
+        // 触控板/高精度滚轮的细粒度增量按比例平滑滚动，避免每个微小事件都跳过一整行。
+        return deltaY * largeStep / 100
+      }
+      const notches = deltaMode === 1
+        ? Math.max(1, Math.round(absolute / 3))
+        : deltaMode === 2
+          ? 1
+          : Math.max(1, Math.round(absolute / 100))
+      return direction * notches * largeStep
+    }
+
+    function parseStrictInt(value) {
+      const text = String(value ?? '').trim()
+      if (!/^\d+$/.test(text)) return NaN
+      return Number(text)
+    }
+
+    function parseLooseInt(value, fallback) {
+      const n = Number.parseInt(String(value ?? '').trim(), 10)
+      return Number.isFinite(n) ? n : fallback
+    }
+
+    function formatPercent(value) {
+      return Math.round(value * 100) + '%'
+    }
+
+    const ICONS = {
+      plus: ['M12 5v14M5 12h14'],
+      minus: ['M5 12h14'],
+      check: ['M5 12.5l4.2 4.2L19 7'],
+      close: ['M6 6l12 12M18 6 6 18'],
+      search: ['M10.5 17a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z', 'm15.5 15.5 5 5'],
+      folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
+      settings: ['M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z', 'M19.4 13.5a7.5 7.5 0 0 0 0-3l1.7-1.3-2-3.4-2 .8a7.5 7.5 0 0 0-2.6-1.5L14.2 3h-4.4l-.3 2.1A7.5 7.5 0 0 0 7 6.6l-2-.8-2 3.4 1.7 1.3a7.5 7.5 0 0 0 0 3l-1.7 1.3 2 3.4 2-.8a7.5 7.5 0 0 0 2.6 1.5l.3 2.1h4.4l.3-2.1a7.5 7.5 0 0 0 2.6-1.5l2 .8 2-3.4Z'],
+      copy: ['M9 9h11v12H9z', 'M5 15H3V3h11v2'],
+      move: ['M3 7h7l2-2h5a2 2 0 0 1 2 2v3H3z', 'M3 10h18v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', 'M12 11v5m-2-2 2 2 2-2'],
+      trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5m4-5v5'],
+      stitch: ['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
+      export: ['M4 5h16v14H4z', 'M4 15l5-4 4 3 3-2 4 3', 'M9 9.5h.01'],
+      refresh: ['M20 11a8 8 0 1 0-2.3 5.7', 'M20 4v7h-7'],
+      warning: ['M12 3 2.5 20h19z', 'M12 9v5', 'M12 17.2h.01'],
+      info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 11v6', 'M12 7.2h.01'],
+      arrowLeft: ['M15 5l-7 7 7 7'],
+      arrowRight: ['M9 5l7 7-7 7'],
+    }
+
+    function icon(name, size = 16) {
+      const paths = ICONS[name] || ICONS.info
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+      }, ...paths.map((d, i) => h('path', { key: i, d })))
+    }
+
+    function BrandMark({ size = 22 }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+      },
+      h('rect', { x: 3, y: 3, width: 7, height: 7, rx: 1.5 }),
+      h('rect', { x: 14, y: 3, width: 7, height: 7, rx: 1.5 }),
+      h('rect', { x: 3, y: 14, width: 7, height: 7, rx: 1.5 }),
+      h('path', { d: 'm14.5 18 2 2 4-4.5' }))
+    }
+
+    function SidebarMark({ size = 18 }) {
+      return h('span', { className: 'pc-side-mark', 'aria-hidden': 'true' }, h(BrandMark, { size }))
+    }
+
+    const CSS = `
+.pc-root {
+  position: relative; flex: 1 1 auto; width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  padding-top: var(--dsh-frame-top-clearance, 0px); box-sizing: border-box; overflow: hidden;
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+  font-family: inherit; font-size: 13px; line-height: 1.45;
+}
+.pc-root *, .pc-root *::before, .pc-root *::after { box-sizing: border-box; }
+.pc-root:focus { outline: none; }
+.pc-root h1, .pc-root h2, .pc-root h3, .pc-root p { margin: 0; }
+.pc-root button, .pc-root input, .pc-root select { font: inherit; color: inherit; }
+.pc-root .pc-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.pc-header { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 10px 18px 8px; }
+.pc-brand { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pc-logo { width: 34px; height: 34px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); color: var(--dsw-alias-brand-primary); }
+.pc-title { font-size: 17px; line-height: 1.2; font-weight: 700; letter-spacing: .2px; }
+.pc-subtitle { margin-top: 2px; font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.pc-pathform { flex: 1 1 360px; min-width: 230px; display: flex; align-items: center; gap: 6px; }
+.pc-pathform .pc-input { flex: 1 1 auto; min-width: 80px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.pc-headmeta { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.pc-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+.pc-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+.pc-dot.idle { background: var(--dsw-alias-state-idle-primary); }
+.pc-dot.warn { background: var(--dsw-alias-state-warn-primary); }
+.pc-dot.bad { background: var(--dsw-alias-state-error-primary); }
+.pc-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
+.pc-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-brand-primary); }
+.pc-btn:disabled { opacity: .5; cursor: default; }
+.pc-btn.primary { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--dsw-alias-bg-layer-1)); font-weight: 650; }
+.pc-btn.danger { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 48%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-error-primary); }
+.pc-btn.small { min-height: 26px; padding: 0 7px; font-size: 12px; }
+.pc-btn.ghost { background: transparent; border-color: transparent; }
+.pc-btn.ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
+.pc-icon-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.pc-icon-btn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
+.pc-btn:focus-visible, .pc-icon-btn:focus-visible, .pc-input:focus-visible, .pc-select:focus-visible, .pc-tile:focus-visible, .pc-checkbox input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.pc-input, .pc-select { height: 32px; min-width: 0; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); outline: none; }
+.pc-input:hover, .pc-select:hover { border-color: var(--dsw-alias-label-secondary); }
+.pc-input:focus, .pc-select:focus { border-color: var(--dsw-alias-brand-primary); }
+.pc-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .8; }
+.pc-toolbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 0 18px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.pc-toolrow { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
+.pc-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pc-actionrow { width: 100%; flex-wrap: nowrap; container-type: inline-size; }
+.pc-actionrow .pc-actiongroup { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: nowrap; gap: 6px; }
+.pc-actionrow .pc-btn { flex: 1 1 0; min-width: 0; min-height: 32px; padding: 0 6px; gap: 4px; overflow: hidden; white-space: nowrap; }
+.pc-actionrow .pc-divider { flex: 0 0 1px; margin: 0 2px; }
+.pc-key { flex: 0 0 auto; padding: 1px 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 4px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 500; line-height: 1.2; }
+.pc-actionrow .pc-key { font-size: 9px; padding: 0 3px; line-height: 1.35; }
+.pc-divider { width: 1px; height: 20px; background: var(--dsw-alias-border-l1); margin: 0 3px; }
+.pc-matchrow { width: 100%; flex-wrap: nowrap; }
+.pc-matchrow .pc-match { flex: 1 1 auto; min-width: 80px; max-width: none; flex-wrap: nowrap; }
+.pc-matchrow .pc-match .pc-input { flex: 1 1 auto; min-width: 0; }
+.pc-matchrow .pc-btn { flex: 0 0 auto; min-width: 84px; }
+.pc-matchrow .pc-count { flex: 0 0 178px; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+.pc-matchrow .pc-zoom { flex: 0 0 auto; margin-left: 0; }
+.pc-match { flex: 1 1 250px; min-width: 180px; max-width: 520px; }
+.pc-count { color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+.pc-count strong { color: var(--dsw-alias-brand-primary); font-weight: 650; }
+.pc-spacer { flex: 1 1 auto; }
+.pc-zoom { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; }
+.pc-zoom-label { min-width: 82px; text-align: center; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.pc-banner { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin: 8px 18px 0; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; }
+.pc-banner.error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, var(--dsw-alias-bg-layer-1)); }
+.pc-banner.warn { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); }
+.pc-banner-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pc-jobbar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; margin: 8px 18px 0; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.pc-jobtext { flex: 0 1 auto; min-width: 0; max-width: 45%; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-progress { flex: 1 1 auto; height: 6px; min-width: 80px; border-radius: 999px; overflow: hidden; background: var(--dsw-alias-bg-layer-2); }
+.pc-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--dsw-alias-brand-primary); transition: width .2s; }
+.pc-progress.indeterminate > span { animation: pc-indeterminate 1.2s ease-in-out infinite; }
+@keyframes pc-indeterminate { 0% { transform: translateX(-120%); } 100% { transform: translateX(320%); } }
+.pc-jobnum { flex: 0 0 auto; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.pc-grid-wrap { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.pc-grid { position: absolute; inset: 0; overflow: auto; padding: 4px 0 28px 0; overscroll-behavior: contain; scrollbar-width: thin; }
+.pc-grid-inner { position: relative; margin: 0 auto; }
+.pc-tile { position: absolute; padding: 4px; border: 0; background: transparent; border-radius: 12px; cursor: pointer; text-align: left; }
+.pc-tile-inner { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--dsw-alias-border-l1); border-radius: 9px; background: var(--dsw-alias-bg-layer-2); transition: border-color .15s, box-shadow .15s; }
+.pc-tile:hover .pc-tile-inner { border-color: var(--dsw-alias-brand-primary); }
+.pc-tile.is-checked .pc-tile-inner { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary); }
+.pc-tile img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; transition: opacity .15s; }
+.pc-tile-meta { position: absolute; z-index: 2; display: flex; align-items: center; gap: 5px; overflow: hidden; pointer-events: none; }
+.pc-tile-name { flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 3px 6px; border-radius: 6px; color: #fff; background: rgba(0, 0, 0, .68); font-size: 11px; line-height: 1.25; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.pc-check { position: relative; flex: 0 0 auto; width: 22px; height: 22px; display: grid; place-items: center; border: 2px solid rgba(255, 255, 255, .95); border-radius: 7px; background: rgba(0, 0, 0, .45); color: transparent; opacity: 1; pointer-events: none; transition: background .12s, border-color .12s; }
+.pc-tile:hover .pc-check, .pc-tile:focus-visible .pc-check { border-color: var(--dsw-alias-brand-primary); }
+.pc-tile.is-checked .pc-check { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
+.pc-raw-badge { position: absolute; right: 7px; top: 7px; padding: 1px 5px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 5px; background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); font-size: 10px; font-weight: 700; letter-spacing: .4px; pointer-events: none; }
+.pc-tile-fallback { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; color: var(--dsw-alias-label-secondary); font-size: 11px; text-align: center; }
+.pc-tile-loading { width: 22px; height: 22px; border: 2px solid var(--dsw-alias-border-l2); border-top-color: var(--dsw-alias-brand-primary); border-radius: 50%; animation: pc-spin .9s linear infinite; }
+@keyframes pc-spin { to { transform: rotate(360deg); } }
+.pc-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 32px; color: var(--dsw-alias-label-secondary); text-align: center; pointer-events: none; }
+.pc-empty-mark { width: 58px; height: 58px; display: grid; place-items: center; border: 1px solid var(--dsw-alias-border-l2); border-radius: 18px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-brand-primary); }
+.pc-empty-title { font-size: 16px; font-weight: 650; color: var(--dsw-alias-label-primary); }
+.pc-empty-hint { max-width: 480px; font-size: 12px; line-height: 1.65; }
+.pc-grid-hint { position: absolute; right: 22px; bottom: 10px; padding: 4px 9px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent); color: var(--dsw-alias-label-secondary); font-size: 11px; pointer-events: none; }
+.pc-toast { position: absolute; left: 50%; bottom: 18px; z-index: 3000; max-width: min(640px, calc(100% - 32px)); padding: 9px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); box-shadow: 0 10px 34px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent); font-size: 12px; line-height: 1.5; text-align: center; transform: translateX(-50%); }
+.pc-toast.error { border-color: var(--dsw-alias-state-error-primary); }
+.pc-toast.success { border-color: var(--dsw-alias-state-success-primary); }
+.pc-modal-overlay { position: absolute; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 20px 24px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 60%, transparent); backdrop-filter: blur(2px); }
+.pc-modal { width: 100%; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--dsw-alias-border-l2); border-radius: 16px; background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); box-shadow: 0 24px 70px color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); }
+.pc-modal-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.pc-modal-head h2 { font-size: 15px; font-weight: 650; }
+.pc-modal-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px 18px; }
+.pc-modal-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding: 12px 18px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.pc-form { display: flex; flex-direction: column; gap: 12px; }
+.pc-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.pc-label { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.pc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pc-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.6; }
+.pc-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.55; }
+.pc-num { width: 76px; height: 30px; padding: 0 6px; text-align: right; }
+.pc-num.wide { width: 102px; }
+.pc-row > .pc-label { display: inline-flex; align-items: center; gap: 5px; }
+.pc-checkbox { display: inline-flex; align-items: center; gap: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.pc-checkbox input { accent-color: var(--dsw-alias-brand-primary); }
+.pc-single-modal { width: min(1240px, 100%); height: min(820px, 100%); }
+.pc-single-body { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+.pc-single-preview { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; background: var(--dsw-alias-bg-base); }
+.pc-edit-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pc-edit-canvas:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.pc-single-loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; color: var(--dsw-alias-label-secondary); font-size: 12px; text-align: center; }
+.pc-edit-hint { position: absolute; left: 12px; right: 12px; bottom: 8px; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, .58); color: #fff; font-size: 11px; line-height: 1.45; text-align: center; pointer-events: none; }
+.pc-single-editor { flex: 0 0 350px; width: 350px; display: flex; flex-direction: column; gap: 11px; overflow: auto; padding: 13px 16px; border-left: 1px solid var(--dsw-alias-border-l1); }
+.pc-section-title { margin-bottom: 5px; font-size: 12px; font-weight: 650; letter-spacing: .2px; color: var(--dsw-alias-label-primary); }
+.pc-section { border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: 10px; }
+.pc-section:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.pc-cover-warning { padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
+.pc-coverage-status { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-coverage-status.is-covered { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-success-primary); }
+.pc-coverage-status.is-uncovered { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); }
+.pc-cover-confirm { padding: 9px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.pc-outcome-files { margin-top: 8px; padding: 8px 10px; max-height: 150px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-outcome-list { margin-top: 6px; padding-left: 18px; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary); }
+.pc-outcome-list li { overflow-wrap: anywhere; }
+.pc-side-mark { display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 980px) {
+  .pc-single-editor { flex-basis: 300px; width: 300px; }
+  .pc-subtitle { display: none; }
+  .pc-actionrow .pc-btn { flex-basis: 0; padding-left: 4px; padding-right: 4px; gap: 3px; font-size: 12px; }
+  .pc-actionrow .pc-divider { display: none; }
+  .pc-matchrow .pc-match { min-width: 60px; }
+  .pc-matchrow .pc-btn { min-width: 72px; padding-left: 6px; padding-right: 6px; }
+  .pc-matchrow .pc-count { flex-basis: 134px; font-size: 11px; }
+  .pc-matchrow .pc-zoom-label { min-width: 64px; font-size: 11px; }
+  .pc-matchrow .pc-key { font-size: 9px; padding: 0 3px; }
+}
+@container (max-width: 1140px) {
+  .pc-actionrow .pc-btn { padding-left: 4px; padding-right: 4px; gap: 3px; font-size: 11.5px; }
+  .pc-actionrow .pc-btn > svg { display: none; }
+  .pc-actionrow .pc-divider { display: none; }
+}
+@media (max-width: 760px) {
+  .pc-modal-overlay { padding: 10px; }
+  .pc-single-modal { height: 100%; }
+  .pc-single-body { flex-direction: column; overflow: auto; }
+  .pc-single-preview { flex: 0 0 auto; height: 280px; min-height: 220px; }
+  .pc-single-editor { flex: 0 0 auto; width: 100%; border-left: 0; border-top: 1px solid var(--dsw-alias-border-l1); overflow: visible; }
+}
+`
+    // </style>
+
+    function Modal({ title, children, footer, onClose, width = 520, className = '', bodyClassName = '', labelledBy, suspended = false }) {
+      const dialogRef = useRef(null)
+      const closeRef = useRef(onClose)
+      closeRef.current = onClose
+      const suspendedRef = useRef(suspended)
+      suspendedRef.current = suspended
+      useEffect(() => {
+        const previous = document.activeElement
+        const dialog = dialogRef.current
+        const focusables = () => {
+          if (!dialog) return []
+          return Array.from(dialog.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])'))
+            .filter((el) => !el.disabled && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0)
+        }
+        const timer = setTimeout(() => {
+          if (!dialog) return
+          const body = dialog.querySelector('.pc-modal-body')
+          const first = dialog.querySelector('[data-autofocus="true"]')
+            || (body && body.querySelector('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])'))
+            || focusables()[0]
+          if (first && typeof first.focus === 'function') first.focus()
+        }, 0)
+        const onKeyDown = (event) => {
+          if (suspendedRef.current) return
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (closeRef.current) closeRef.current()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const items = focusables()
+          if (items.length === 0) {
+            event.preventDefault()
+            return
+          }
+          const first = items[0]
+          const last = items[items.length - 1]
+          if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          clearTimeout(timer)
+          document.removeEventListener('keydown', onKeyDown, true)
+          if (previous && typeof previous.focus === 'function' && previous.isConnected) {
+            try { previous.focus({ preventScroll: true }) } catch { /* ignore */ }
+          }
+        }
+      }, [])
+      return h('div', { className: 'pc-modal-overlay' },
+        h('div', {
+          className: 'pc-modal ' + className, style: { maxWidth: width }, role: 'dialog', 'aria-modal': 'true',
+          'aria-label': title, ref: dialogRef,
+        },
+        h('div', { className: 'pc-modal-head' },
+          h('h2', null, title),
+          h('button', { type: 'button', className: 'pc-icon-btn', title: tr('关闭 (Esc)'), 'aria-label': tr('关闭 (Esc)'), onClick: onClose }, icon('close', 17))),
+        h('div', { className: 'pc-modal-body ' + bodyClassName }, children),
+        footer ? h('div', { className: 'pc-modal-foot' }, footer) : null))
+    }
+
+    class ImageLoadController {
+      constructor(notify) {
+        this.notify = notify
+        this.entries = new Map()
+        this.active = new Map()
+        this.desired = new Map()
+        this.order = []
+        this.queue = []
+        this.workers = { thumb: 4, image: 2 }
+        this.cacheLimit = 80
+        this.loadAll = false
+        this.focusIndex = 0
+        this.stopped = false
+      }
+
+      _emit() {
+        if (this.stopped) return
+        try { if (this.notify) this.notify() } catch { /* ignore notification errors */ }
+      }
+
+      configure({ previewWorkers, hqWorkers, previewCacheSize, loadAllThumbnails } = {}) {
+        const next = {
+          thumb: clamp(Math.trunc(Number(previewWorkers) || 4), 1, 8),
+          image: clamp(Math.trunc(Number(hqWorkers) || 2), 1, 4),
+        }
+        const nextCache = clamp(Math.trunc(Number(previewCacheSize) || 80), 8, 2000)
+        const nextLoadAll = loadAllThumbnails === true
+        let changed = false
+        if (next.thumb !== this.workers.thumb) { this.workers.thumb = next.thumb; changed = true }
+        if (next.image !== this.workers.image) { this.workers.image = next.image; changed = true }
+        if (nextCache !== this.cacheLimit) { this.cacheLimit = nextCache; changed = true }
+        if (nextLoadAll !== this.loadAll) { this.loadAll = nextLoadAll; changed = true }
+        if (changed) {
+          this.evict()
+          this.schedule()
+          this._emit()
+        }
+      }
+
+      clear() {
+        for (const slot of this.active.values()) {
+          try { slot.controller.abort() } catch { /* ignore */ }
+        }
+        this.active.clear()
+        for (const entry of this.entries.values()) {
+          if (!entry.url) continue
+          try { URL.revokeObjectURL(entry.url) } catch { /* ignore */ }
+        }
+        this.entries.clear()
+        this.desired.clear()
+        this.order = []
+        this.queue = []
+        this._emit()
+      }
+
+      stop() {
+        this.stopped = true
+        this.clear()
+        this.notify = null
+      }
+
+      setDesired(tasks, focusIndex = 0) {
+        if (this.stopped) return
+        const map = new Map()
+        const order = []
+        for (const task of tasks) {
+          if (!task || !task.key || map.has(task.key)) continue
+          map.set(task.key, task)
+          order.push(task.key)
+        }
+        this.desired = map
+        this.order = order
+        this.focusIndex = Number.isFinite(focusIndex) ? focusIndex : 0
+        for (const [key, slot] of [...this.active]) {
+          if (map.has(key)) continue
+          try { slot.controller.abort() } catch { /* ignore */ }
+          if (this.active.get(key)?.controller === slot.controller) this.active.delete(key)
+        }
+        this.evict()
+        this.schedule()
+        this._emit()
+      }
+
+      getDisplay(key) {
+        const entry = this.entries.get(key)
+        if (entry) return entry
+        if (this.active.has(key)) return { state: 'loading' }
+        return { state: 'queued' }
+      }
+
+      summary() {
+        let ready = 0
+        let error = 0
+        let active = 0
+        let queued = 0
+        let kind = 'thumb'
+        for (const key of this.order) {
+          const task = this.desired.get(key)
+          if (!task) continue
+          kind = task.kind
+          const entry = this.entries.get(key)
+          if (entry) {
+            if (entry.state === 'ready') ready += 1
+            else if (entry.state === 'error') error += 1
+          } else if (this.active.has(key)) active += 1
+          else queued += 1
+        }
+        return { ready, error, active, queued, total: this.order.length, kind }
+      }
+
+      _start(task) {
+        const controller = new AbortController()
+        this.active.set(task.key, { controller, kind: task.kind })
+        const finish = (ok, payload) => {
+          if (this.active.get(task.key)?.controller !== controller) return
+          this.active.delete(task.key)
+          if (this.stopped) return
+          if (ok) {
+            const previous = this.entries.get(task.key)
+            if (previous && previous.url) {
+              try { URL.revokeObjectURL(previous.url) } catch { /* ignore */ }
+            }
+            this.entries.set(task.key, {
+              key: task.key, state: 'ready', url: payload, kind: task.kind, index: task.index,
+              folder: task.folder, name: task.name, lastUsed: Date.now(),
+            })
+          } else if (payload && payload.name !== 'AbortError' && this.desired.has(task.key)) {
+            this.entries.set(task.key, {
+              key: task.key, state: 'error', error: payload.message || String(payload), kind: task.kind, index: task.index,
+              folder: task.folder, name: task.name, lastUsed: Date.now(),
+            })
+          }
+          this.evict()
+          this.schedule()
+          this._emit()
+        }
+        let request
+        try { request = fetch(task.url, { signal: controller.signal }) } catch (error) { request = Promise.reject(error) }
+        request.then(async (response) => {
+            if (!response.ok) {
+              let message = 'HTTP ' + response.status
+              try {
+                const data = await response.json()
+                if (data && data.error) message = data.error
+              } catch { /* ignore non-JSON error body */ }
+              const error = new Error(message)
+              error.name = 'LoadError'
+              throw error
+            }
+            const blob = await response.blob()
+            if (controller.signal.aborted || this.stopped) return
+            finish(true, URL.createObjectURL(blob))
+        }).catch((error) => {
+            if (controller.signal.aborted || this.stopped) {
+              if (this.active.get(task.key)?.controller === controller) this.active.delete(task.key)
+              if (!this.stopped) {
+                this.schedule()
+                this._emit()
+              }
+              return
+            }
+            finish(false, error)
+        })
+      }
+
+      schedule() {
+        if (this.stopped) return
+        const counts = { thumb: 0, image: 0 }
+        for (const slot of this.active.values()) counts[slot.kind] = (counts[slot.kind] || 0) + 1
+        const queue = []
+        for (const key of this.order) {
+          const task = this.desired.get(key)
+          if (!task || this.active.has(key)) continue
+          const entry = this.entries.get(key)
+          if (entry && (entry.state === 'ready' || entry.state === 'error')) continue
+          const limit = task.kind === 'image' ? this.workers.image : this.workers.thumb
+          if ((counts[task.kind] || 0) >= limit) {
+            queue.push(task)
+            continue
+          }
+          counts[task.kind] = (counts[task.kind] || 0) + 1
+          this._start(task)
+        }
+        this.queue = queue
+      }
+
+      evict() {
+        const limits = { image: 3, thumb: this.loadAll ? Infinity : this.cacheLimit }
+        for (const kind of ['thumb', 'image']) {
+          const limit = limits[kind]
+          if (!Number.isFinite(limit)) continue
+          const ready = [...this.entries.values()].filter((entry) => entry.state === 'ready' && entry.kind === kind)
+          if (ready.length <= limit) continue
+          const candidates = ready.filter((entry) => !this.desired.has(entry.key))
+          candidates.sort((a, b) => {
+            const da = Math.abs((a.index ?? 0) - this.focusIndex)
+            const db = Math.abs((b.index ?? 0) - this.focusIndex)
+            return db - da || a.lastUsed - b.lastUsed
+          })
+          let count = ready.length
+          while (count > limit && candidates.length > 0) {
+            const victim = candidates.shift()
+            try { URL.revokeObjectURL(victim.url) } catch { /* ignore */ }
+            this.entries.delete(victim.key)
+            count -= 1
+          }
+        }
+      }
+    }
+
+    function Tile({ item, index, left, top, tile, checked, rawUnavailable, display, metaLeft = 6, metaBottom = 6, metaMaxWidth, metaVisible = true, onToggle, onDoubleClick }) {
+      const url = display && display.state === 'ready' ? display.url : null
+      const [decodeFailed, setDecodeFailed] = useState(false)
+      useEffect(() => { setDecodeFailed(false) }, [url])
+      const failed = (display && display.state === 'error') || decodeFailed
+      const errorText = item.kind === 'raw' && rawUnavailable ? tr('需要 rawpy 才能读取 RAW') : tr('读取失败')
+      const errorDetail = display && typeof display.error === 'string' ? display.error : ''
+      return h('button', {
+        type: 'button', role: 'checkbox', 'aria-checked': checked ? 'true' : 'false',
+        'aria-label': item.name + ' — ' + tr(checked ? '已选' : '未选') + (failed ? ' — ' + errorText : ''),
+        title: (failed && errorDetail ? item.name + ' — ' + errorDetail : item.name) + ' — ' + tr('单击勾选 · Shift+单击范围选择 · 双击放大单列'),
+        className: 'pc-tile' + (checked ? ' is-checked' : ''),
+        style: { left: left + 'px', top: top + 'px', width: tile + 'px', height: tile + 'px' },
+        onClick: (event) => onToggle(index, event.shiftKey),
+        onDoubleClick: (event) => {
+          event.preventDefault()
+          if (onDoubleClick) onDoubleClick(index, event)
+        },
+        onKeyDown: (event) => {
+          if (event.shiftKey && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            event.stopPropagation()
+            onToggle(index, true)
+          }
+        },
+      },
+      h('div', { className: 'pc-tile-inner' },
+        failed ? h('div', { className: 'pc-tile-fallback', 'aria-hidden': 'true' },
+          icon('warning', 20), h('span', null, errorText)) : null,
+        !failed && !url ? h('div', { className: 'pc-tile-fallback', 'aria-hidden': 'true' },
+          h('span', { className: 'pc-tile-loading' })) : null,
+        url && !failed ? h('img', {
+          src: url, alt: '', draggable: false, decoding: 'async',
+          onError: () => setDecodeFailed(true),
+        }) : null,
+        item.kind === 'raw' && !failed ? h('span', { className: 'pc-raw-badge' }, 'RAW') : null),
+      h('div', {
+        className: 'pc-tile-meta', 'aria-hidden': 'true',
+        style: {
+          left: metaLeft + 'px', bottom: metaBottom + 'px',
+          maxWidth: Math.max(0, metaMaxWidth === undefined ? tile - 12 : metaMaxWidth) + 'px',
+          visibility: metaVisible ? 'visible' : 'hidden',
+        },
+      },
+      h('span', { className: 'pc-check' }, icon('check', 14)),
+      h('div', { className: 'pc-tile-name' }, item.name)))
+    }
+
+    // 单图编辑：把原版 ImageEditView 的缩放/旋转/平移与导出区域语义移植到 Canvas。
+    function isCovered(transform, rect, sourceW, sourceH) {
+      const rad = transform.angle * Math.PI / 180
+      const cos = Math.cos(rad)
+      const sin = Math.sin(rad)
+      const hw = sourceW * transform.scale / 2
+      const hh = sourceH * transform.scale / 2
+      const quad = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => ({
+        x: transform.center.x + x * cos - y * sin,
+        y: transform.center.y + x * sin + y * cos,
+      }))
+      const pointInQuad = (point) => {
+        let sign = 0
+        for (let i = 0; i < 4; i += 1) {
+          const a = quad[i]
+          const b = quad[(i + 1) % 4]
+          const cross = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)
+          if (Math.abs(cross) < 1e-9) continue
+          const current = cross > 0 ? 1 : -1
+          if (sign === 0) sign = current
+          else if (current !== sign) return false
+        }
+        return true
+      }
+      return [
+        { x: rect.x, y: rect.y }, { x: rect.x + rect.w, y: rect.y },
+        { x: rect.x + rect.w, y: rect.y + rect.h }, { x: rect.x, y: rect.y + rect.h },
+      ].every(pointInQuad)
+    }
+    function SingleExportDialog({ folder, item, prefs, onClose, onStart, onPickDirectory }) {
+      const [source, setSource] = useState(null)
+      const [phase, setPhase] = useState('loading')
+      const [loadError, setLoadError] = useState('')
+      const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 })
+      const [view, setView] = useState({ scale: 1, panX: 0, panY: 0 })
+      const [transform, setTransform] = useState({ center: { x: 0, y: 0 }, scale: 1, angle: 0 })
+      const [rect, setRect] = useState({ x: 0, y: 0, w: 1, h: 1 })
+      const [outSize, setOutSize] = useState({ w: 1, h: 1 })
+      const [widthInput, setWidthInput] = useState('')
+      const [heightInput, setHeightInput] = useState('')
+      const [lockAspect, setLockAspect] = useState(true)
+      const [xCountInput, setXCountInput] = useState('1')
+      const [xGapInput, setXGapInput] = useState('0')
+      const [yCountInput, setYCountInput] = useState('1')
+      const [yGapInput, setYGapInput] = useState('0')
+      const [format, setFormat] = useState(prefs.exportFormat === 'png' ? 'png' : 'jpg')
+      const [maxSize, setMaxSize] = useState(prefs.exportMaxMB || '')
+      const [outDir, setOutDir] = useState(prefs.lastOutputDir || folder)
+      const [stem, setStem] = useState(fileStem(item.name))
+      const [formError, setFormError] = useState('')
+      const [pendingExport, setPendingExport] = useState(false)
+      const [scaleInput, setScaleInput] = useState('100')
+      const [angleInput, setAngleInput] = useState('0')
+      const [centerXInput, setCenterXInput] = useState('')
+      const [centerYInput, setCenterYInput] = useState('')
+      const previewRef = useRef(null)
+      const canvasRef = useRef(null)
+      const dragRef = useRef(null)
+      const panRef = useRef(null)
+      const stemEditedRef = useRef(false)
+      const suffix = format === 'png' ? '.png' : '.jpg'
+
+      useEffect(() => {
+        let cancelled = false
+        setPhase('loading')
+        setLoadError('')
+        const img = new Image()
+        img.decoding = 'async'
+        img.onload = () => {
+          if (cancelled) return
+          const sw = img.naturalWidth || 0
+          const sh = img.naturalHeight || 0
+          if (!sw || !sh) {
+            setPhase('error')
+            setLoadError(tr('无法读取完整图片：{name}', { name: item.name }))
+            return
+          }
+          setSource({ img, width: sw, height: sh })
+          setWidthInput(String(sw))
+          setHeightInput(String(sh))
+          setOutSize({ w: sw, h: sh })
+          setRect({ x: 0, y: 0, w: sw, h: sh })
+          setTransform({ center: { x: sw / 2, y: sh / 2 }, scale: 1, angle: 0 })
+          setScaleInput('100')
+          setAngleInput('0')
+          setCenterXInput(String(Math.round(sw / 2 * 100) / 100))
+          setCenterYInput(String(Math.round(sh / 2 * 100) / 100))
+          setView({ scale: 1, panX: 0, panY: 0 })
+          setPhase('ready')
+        }
+        img.onerror = () => {
+          if (cancelled) return
+          setPhase('error')
+          setLoadError(tr('无法读取完整图片：{name}', { name: item.name }))
+        }
+        img.src = apiUrl('/image', { folder, name: item.name, edge: 0, v: item.version })
+        return () => { cancelled = true; img.onload = null; img.onerror = null }
+      }, [folder, item.name, item.version])
+
+      useEffect(() => {
+        const el = previewRef.current
+        if (!el) return undefined
+        const sync = () => {
+          const w = Math.max(1, Math.round(el.clientWidth))
+          const h = Math.max(1, Math.round(el.clientHeight))
+          setCanvasSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+        }
+        sync()
+        if (typeof ResizeObserver !== 'undefined') {
+          const observer = new ResizeObserver(sync)
+          observer.observe(el)
+          return () => observer.disconnect()
+        }
+        window.addEventListener('resize', sync)
+        return () => window.removeEventListener('resize', sync)
+      }, [])
+
+      useEffect(() => {
+        if (!source || canvasSize.w < 2 || canvasSize.h < 2) return
+        const fit = Math.max(0.01, Math.min(canvasSize.w * 0.9 / Math.max(rect.w, 1), canvasSize.h * 0.9 / Math.max(rect.h, 1)))
+        setView({ scale: fit, panX: 0, panY: 0 })
+      }, [source, canvasSize.w, canvasSize.h])
+
+      const sliceX = Math.max(1, parseLooseInt(xCountInput, 1))
+      const sliceXGap = Math.max(0, parseLooseInt(xGapInput, 0))
+      const sliceY = Math.max(1, parseLooseInt(yCountInput, 1))
+      const sliceYGap = Math.max(0, parseLooseInt(yGapInput, 0))
+
+      const viewTransform = () => {
+        const scale = view.scale
+        const centerX = rect.x + rect.w / 2
+        const centerY = rect.y + rect.h / 2
+        return {
+          scale,
+          tx: canvasSize.w / 2 - centerX * scale + view.panX,
+          ty: canvasSize.h / 2 - centerY * scale + view.panY,
+        }
+      }
+      const sceneToCanvas = (point) => {
+        const vt = viewTransform()
+        return { x: vt.tx + point.x * vt.scale, y: vt.ty + point.y * vt.scale }
+      }
+      const canvasToScene = (point) => {
+        const vt = viewTransform()
+        return { x: (point.x - vt.tx) / vt.scale, y: (point.y - vt.ty) / vt.scale }
+      }
+      const cornerPoints = () => {
+        if (!source) return []
+        const rad = transform.angle * Math.PI / 180
+        const cos = Math.cos(rad)
+        const sin = Math.sin(rad)
+        const hw = source.width * transform.scale / 2
+        const hh = source.height * transform.scale / 2
+        return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => ({
+          x: transform.center.x + x * cos - y * sin,
+          y: transform.center.y + x * sin + y * cos,
+        }))
+      }
+      const midPoints = () => {
+        const corners = cornerPoints()
+        if (corners.length !== 4) return []
+        return [
+          { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 },
+          { x: (corners[1].x + corners[2].x) / 2, y: (corners[1].y + corners[2].y) / 2 },
+          { x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2 },
+          { x: (corners[3].x + corners[0].x) / 2, y: (corners[3].y + corners[0].y) / 2 },
+        ]
+      }
+      const handlePoints = () => {
+        const list = []
+        cornerPoints().forEach((point, index) => {
+          const screen = sceneToCanvas(point)
+          list.push({ kind: 'corner', index, x: screen.x, y: screen.y })
+        })
+        midPoints().forEach((point, index) => {
+          const screen = sceneToCanvas(point)
+          list.push({ kind: 'rotate', index, x: screen.x, y: screen.y })
+        })
+        return list
+      }
+      const pointInImage = (point) => {
+        if (!source) return false
+        const dx = point.x - transform.center.x
+        const dy = point.y - transform.center.y
+        const rad = -transform.angle * Math.PI / 180
+        const localX = dx * Math.cos(rad) - dy * Math.sin(rad)
+        const localY = dx * Math.sin(rad) + dy * Math.cos(rad)
+        return Math.abs(localX) <= source.width * transform.scale / 2 && Math.abs(localY) <= source.height * transform.scale / 2
+      }
+      const covered = !source || isCovered(transform, rect, source.width, source.height)
+
+      const applyOutSize = (w, h) => {
+        if (!(w > 0) || !(h > 0)) return
+        setOutSize({ w, h })
+        setRect((prev) => {
+          const cx = prev.x + prev.w / 2
+          const cy = prev.y + prev.h / 2
+          const nextH = prev.w * h / w
+          return { x: cx - prev.w / 2, y: cy - nextH / 2, w: prev.w, h: nextH }
+        })
+      }
+
+      const onWidthInput = (value) => {
+        setWidthInput(value)
+        setPendingExport(false)
+        const w = parseStrictInt(value)
+        if (!(w > 0) || !source) return
+        let h
+        if (lockAspect) {
+          h = Math.max(1, Math.round(w * source.height / source.width))
+          setHeightInput(String(h))
+        } else {
+          h = parseStrictInt(heightInput)
+          if (!(h > 0)) return
+        }
+        applyOutSize(w, h)
+      }
+      const onHeightInput = (value) => {
+        setHeightInput(value)
+        setPendingExport(false)
+        const h = parseStrictInt(value)
+        if (!(h > 0) || !source) return
+        let w
+        if (lockAspect) {
+          w = Math.max(1, Math.round(h * source.width / source.height))
+          setWidthInput(String(w))
+        } else {
+          w = parseStrictInt(widthInput)
+          if (!(w > 0)) return
+        }
+        applyOutSize(w, h)
+      }
+      const onLockChange = (checked) => {
+        setLockAspect(checked)
+        if (checked && source) {
+          const w = parseStrictInt(widthInput)
+          if (w > 0) {
+            const h = Math.max(1, Math.round(w * source.height / source.width))
+            setHeightInput(String(h))
+            applyOutSize(w, h)
+          }
+        }
+      }
+      const onScaleInput = (value) => {
+        setScaleInput(value)
+        setPendingExport(false)
+        const percent = Number(value)
+        if (Number.isFinite(percent) && percent > 0) setTransform((prev) => ({ ...prev, scale: percent / 100 }))
+      }
+      const onAngleInput = (value) => {
+        setAngleInput(value)
+        setPendingExport(false)
+        const degrees = Number(value)
+        if (Number.isFinite(degrees)) setTransform((prev) => ({ ...prev, angle: degrees }))
+      }
+      const onCenterXInput = (value) => {
+        setCenterXInput(value)
+        setPendingExport(false)
+        const x = Number(value)
+        if (Number.isFinite(x)) setTransform((prev) => ({ ...prev, center: { ...prev.center, x } }))
+      }
+      const onCenterYInput = (value) => {
+        setCenterYInput(value)
+        setPendingExport(false)
+        const y = Number(value)
+        if (Number.isFinite(y)) setTransform((prev) => ({ ...prev, center: { ...prev.center, y } }))
+      }
+      useEffect(() => {
+        if (covered) setPendingExport(false)
+      }, [covered])
+
+      const resetAll = () => {
+        if (!source) return
+        setWidthInput(String(source.width))
+        setHeightInput(String(source.height))
+        setLockAspect(true)
+        setXCountInput('1')
+        setXGapInput('0')
+        setYCountInput('1')
+        setYGapInput('0')
+        setFormat(prefs.exportFormat === 'png' ? 'png' : 'jpg')
+        setMaxSize(prefs.exportMaxMB || '')
+        setOutDir(prefs.lastOutputDir || folder)
+        setStem(fileStem(item.name))
+        stemEditedRef.current = false
+        setFormError('')
+        setPendingExport(false)
+        setOutSize({ w: source.width, h: source.height })
+        const nextRect = { x: 0, y: 0, w: source.width, h: source.height }
+        setRect(nextRect)
+        setTransform({ center: { x: source.width / 2, y: source.height / 2 }, scale: 1, angle: 0 })
+        setScaleInput('100')
+        setAngleInput('0')
+        setCenterXInput(String(Math.round(source.width / 2 * 100) / 100))
+        setCenterYInput(String(Math.round(source.height / 2 * 100) / 100))
+        if (canvasSize.w > 1 && canvasSize.h > 1) {
+          const fit = Math.max(0.01, Math.min(canvasSize.w * 0.9 / source.width, canvasSize.h * 0.9 / source.height))
+          setView({ scale: fit, panX: 0, panY: 0 })
+        }
+      }
+
+      // 绘制编辑器：区域外变暗，区域内的红色会在原图未覆盖处露出。
+      useEffect(() => {
+        const canvas = canvasRef.current
+        if (!canvas || !source || canvasSize.w < 1 || canvasSize.h < 1) return
+        const dpr = window.devicePixelRatio || 1
+        const w = canvasSize.w
+        const height = canvasSize.h
+        canvas.width = Math.max(1, Math.round(w * dpr))
+        canvas.height = Math.max(1, Math.round(height * dpr))
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        const styles = window.getComputedStyle(canvas)
+        const bg = styles.getPropertyValue('--dsw-alias-bg-base').trim() || '#141519'
+        const brand = styles.getPropertyValue('--dsw-alias-brand-primary').trim() || '#3b82f6'
+        ctx.fillStyle = bg
+        ctx.fillRect(0, 0, w, height)
+
+        const rectX = rect.x
+        const rectY = rect.y
+        const rectW = rect.w
+        const rectH = rect.h
+        const scale = view.scale
+        const tx = w / 2 - (rectX + rectW / 2) * scale + view.panX
+        const ty = height / 2 - (rectY + rectH / 2) * scale + view.panY
+        const drawSource = () => {
+          ctx.save()
+          ctx.translate(transform.center.x, transform.center.y)
+          ctx.rotate(transform.angle * Math.PI / 180)
+          ctx.scale(transform.scale, transform.scale)
+          ctx.drawImage(source.img, -source.width / 2, -source.height / 2, source.width, source.height)
+          ctx.restore()
+        }
+
+        ctx.save()
+        ctx.translate(tx, ty)
+        ctx.scale(scale, scale)
+        drawSource()
+        const visibleLeft = -tx / scale
+        const visibleTop = -ty / scale
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)'
+        ctx.fillRect(visibleLeft, visibleTop, w / scale, height / scale)
+
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(rectX, rectY, rectW, rectH)
+        ctx.clip()
+        ctx.fillStyle = '#ff0000'
+        ctx.fillRect(rectX, rectY, rectW, rectH)
+        drawSource()
+        const outW = outSize.w
+        const outH = outSize.h
+        const sx = rectW / outW
+        const sy = rectH / outH
+        const sw = (outW - (sliceX - 1) * sliceXGap) / sliceX
+        const sh = (outH - (sliceY - 1) * sliceYGap) / sliceY
+        if (outW > 0 && outH > 0 && sw > 0 && sh > 0) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.84)'
+          if (sliceX > 1 && sliceXGap > 0) {
+            const step = sw + sliceXGap
+            for (let i = 0; i < sliceX - 1; i += 1) {
+              const left = step * (i + 1) - sliceXGap
+              ctx.fillRect(rectX + left * sx, rectY, sliceXGap * sx, rectH)
+            }
+          }
+          if (sliceY > 1 && sliceYGap > 0) {
+            const step = sh + sliceYGap
+            for (let i = 0; i < sliceY - 1; i += 1) {
+              const top = step * (i + 1) - sliceYGap
+              ctx.fillRect(rectX, rectY + top * sy, rectW, sliceYGap * sy)
+            }
+          }
+          ctx.strokeStyle = '#384aff'
+          ctx.lineWidth = 1 / scale
+          ctx.beginPath()
+          const xStep = sw + sliceXGap
+          for (let i = 0; i < sliceX; i += 1) {
+            for (const offset of [xStep * i, xStep * i + sw]) {
+              const x = rectX + offset * sx
+              ctx.moveTo(x, rectY)
+              ctx.lineTo(x, rectY + rectH)
+            }
+          }
+          const yStep = sh + sliceYGap
+          for (let i = 0; i < sliceY; i += 1) {
+            for (const offset of [yStep * i, yStep * i + sh]) {
+              const y = rectY + offset * sy
+              ctx.moveTo(rectX, y)
+              ctx.lineTo(rectX + rectW, y)
+            }
+          }
+          ctx.stroke()
+        }
+        ctx.restore()
+        ctx.strokeStyle = 'rgba(245, 245, 248, 0.96)'
+        ctx.lineWidth = 1 / scale
+        ctx.strokeRect(rectX, rectY, rectW, rectH)
+        ctx.restore()
+
+        ctx.fillStyle = '#ffffff'
+        ctx.strokeStyle = brand
+        ctx.lineWidth = 2
+        for (const point of handlePoints()) {
+          ctx.fillRect(point.x - 5, point.y - 5, 10, 10)
+          ctx.strokeRect(point.x - 5, point.y - 5, 10, 10)
+        }
+      }, [source, transform, rect, outSize, view, canvasSize, sliceX, sliceXGap, sliceY, sliceYGap])
+
+      useEffect(() => {
+        const el = canvasRef.current
+        if (!el || !source) return undefined
+        const onWheel = (event) => {
+          event.preventDefault()
+          const bounds = el.getBoundingClientRect()
+          const mouse = { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+          const vt = viewTransform()
+          const scene = { x: (mouse.x - vt.tx) / vt.scale, y: (mouse.y - vt.ty) / vt.scale }
+          setView((prev) => {
+            const nextScale = clamp(prev.scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1), 0.01, 60)
+            const centerX = rect.x + rect.w / 2
+            const centerY = rect.y + rect.h / 2
+            return {
+              scale: nextScale,
+              panX: mouse.x - canvasSize.w / 2 - (scene.x - centerX) * nextScale,
+              panY: mouse.y - canvasSize.h / 2 - (scene.y - centerY) * nextScale,
+            }
+          })
+        }
+        el.addEventListener('wheel', onWheel, { passive: false })
+        return () => el.removeEventListener('wheel', onWheel)
+      }, [source, rect, canvasSize, view])
+
+      const pointerPoint = (event) => {
+        const canvas = canvasRef.current
+        const bounds = canvas.getBoundingClientRect()
+        return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+      }
+      const onPointerDown = (event) => {
+        if (!source || !canvasRef.current) return
+        const canvas = canvasRef.current
+        const point = pointerPoint(event)
+        if (event.button === 2) {
+          event.preventDefault()
+          panRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, panX: view.panX, panY: view.panY }
+          try { canvas.setPointerCapture(event.pointerId) } catch { /* ignore */ }
+          return
+        }
+        if (event.button !== 0) return
+        const hit = handlePoints().find((candidate) => Math.hypot(candidate.x - point.x, candidate.y - point.y) <= 10)
+        if (hit) {
+          event.preventDefault()
+          try { canvas.setPointerCapture(event.pointerId) } catch { /* ignore */ }
+          if (hit.kind === 'corner') {
+            const corners = cornerPoints()
+            const anchor = corners[(hit.index + 2) % 4]
+            const scene = canvasToScene(point)
+            dragRef.current = {
+              mode: 'corner', anchor, startScale: transform.scale, startCenter: { ...transform.center },
+              startDist: Math.max(1e-6, Math.hypot(anchor.x - scene.x, anchor.y - scene.y)),
+            }
+          } else {
+            const centerCanvas = sceneToCanvas(transform.center)
+            dragRef.current = {
+              mode: 'rotate', startAngle: transform.angle,
+              startMouseAngle: Math.atan2(point.y - centerCanvas.y, point.x - centerCanvas.x) * 180 / Math.PI,
+            }
+          }
+          return
+        }
+        const scene = canvasToScene(point)
+        if (pointInImage(scene)) {
+          event.preventDefault()
+          try { canvas.setPointerCapture(event.pointerId) } catch { /* ignore */ }
+          dragRef.current = { mode: 'move', startPoint: point, startCenter: { ...transform.center } }
+        }
+      }
+      const onPointerMove = (event) => {
+        if (panRef.current) {
+          const pan = panRef.current
+          setView((prev) => ({ ...prev, panX: pan.panX + (event.clientX - pan.startX), panY: pan.panY + (event.clientY - pan.startY) }))
+          return
+        }
+        const drag = dragRef.current
+        if (!drag) return
+        const point = pointerPoint(event)
+        const scene = canvasToScene(point)
+        if (drag.mode === 'corner') {
+          const ratio = Math.max(0.02, Math.hypot(drag.anchor.x - scene.x, drag.anchor.y - scene.y) / drag.startDist)
+          const nextScale = drag.startScale * ratio
+          const nextCenter = {
+            x: drag.anchor.x + (drag.startCenter.x - drag.anchor.x) * ratio,
+            y: drag.anchor.y + (drag.startCenter.y - drag.anchor.y) * ratio,
+          }
+          setTransform((prev) => ({ ...prev, scale: nextScale, center: nextCenter }))
+          setScaleInput(String(Math.round(nextScale * 10000) / 100))
+          setCenterXInput(String(Math.round(nextCenter.x * 100) / 100))
+          setCenterYInput(String(Math.round(nextCenter.y * 100) / 100))
+        } else if (drag.mode === 'rotate') {
+          const centerCanvas = sceneToCanvas(transform.center)
+          const angle = Math.atan2(point.y - centerCanvas.y, point.x - centerCanvas.x) * 180 / Math.PI
+          const nextAngle = drag.startAngle + (angle - drag.startMouseAngle)
+          setTransform((prev) => ({ ...prev, angle: nextAngle }))
+          setAngleInput(String(Math.round(nextAngle * 100) / 100))
+        } else if (drag.mode === 'move') {
+          const nextCenter = {
+            x: drag.startCenter.x + (point.x - drag.startPoint.x) / view.scale,
+            y: drag.startCenter.y + (point.y - drag.startPoint.y) / view.scale,
+          }
+          setTransform((prev) => ({ ...prev, center: nextCenter }))
+          setCenterXInput(String(Math.round(nextCenter.x * 100) / 100))
+          setCenterYInput(String(Math.round(nextCenter.y * 100) / 100))
+        }
+      }
+      const onPointerUp = (event) => {
+        dragRef.current = null
+        panRef.current = null
+        try { canvasRef.current.releasePointerCapture(event.pointerId) } catch { /* ignore */ }
+      }
+
+      const chooseOutputDir = async () => {
+        try {
+          const picked = await onPickDirectory()
+          if (picked) setOutDir(picked)
+        } catch (error) {
+          setFormError(error.message || String(error))
+        }
+      }
+
+      const validateAndStart = async (force) => {
+        setFormError('')
+        const w = parseStrictInt(widthInput)
+        const hh = parseStrictInt(heightInput)
+        if (!(w > 0) || !(hh > 0)) { setFormError(tr('分辨率请输入正整数。')); return }
+        const xc = parseStrictInt(xCountInput)
+        const xg = parseStrictInt(xGapInput)
+        const yc = parseStrictInt(yCountInput)
+        const yg = parseStrictInt(yGapInput)
+        if (!(xc >= 1) || !(yc >= 1) || !(xg >= 0) || !(yg >= 0)) { setFormError(tr('切片数量需 ≥1，间隔需 ≥0。')); return }
+        if ((w - (xc - 1) * xg) / xc < 1 || (hh - (yc - 1) * yg) / yc < 1) {
+          setFormError(tr('切片间隔过大，单张尺寸不足 1px，请减小间隔或数量。'))
+          return
+        }
+        const dir = outDir.trim()
+        if (!dir) { setFormError(tr('请选择输出文件夹。')); return }
+        const name = stem.trim()
+        if (!name) { setFormError(tr('请输入文件名。')); return }
+        if (/[\\/:*?"<>|]/.test(name)) { setFormError(tr('文件名不能包含 \\ / : * ? " < > | 字符。')); return }
+        const maxText = maxSize.trim()
+        if (maxText && (!Number.isFinite(Number(maxText)) || Number(maxText) <= 0)) { setFormError(tr('文件大小请输入正数（MB）。')); return }
+        if (!covered && !force) { setPendingExport(true); return }
+        setPendingExport(false)
+        const payload = {
+          folder, file: item.name, outputDir: dir, outputStem: name, format,
+          width: w, height: hh, xCount: xc, xGap: xg, yCount: yc, yGap: yg,
+          maxSizeMB: maxText || undefined,
+          center: transform.center, scale: transform.scale, angle: transform.angle, rect,
+        }
+        const started = await onStart(payload, { format, maxMB: maxText, outputDir: dir })
+        if (started) onClose()
+      }
+
+      const body = h('div', { className: 'pc-single-body' },
+        h('div', { className: 'pc-single-preview', ref: previewRef },
+          source && phase === 'ready' ? h('canvas', {
+            ref: canvasRef, className: 'pc-edit-canvas', 'aria-label': tr('单张图片调整导出'), tabIndex: 0,
+            onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
+            onContextMenu: (event) => event.preventDefault(),
+          }) : null,
+          phase !== 'ready' ? h('div', { className: 'pc-single-loading' },
+            phase === 'error' ? icon('warning', 22) : h('span', { className: 'pc-tile-loading' }),
+            h('span', null, phase === 'error' ? loadError : tr('正在加载完整图片…'))) : null,
+          source && phase === 'ready' ? h('div', { className: 'pc-edit-hint' }, tr('拖动四角锚点：缩放 / 拖动四边中点：旋转 / 左键拖动：移动图片 / 滚轮：缩放查看 / 右键拖动：移动查看范围')) : null),
+        source && phase === 'ready' ? h('div', { className: 'pc-single-editor' },
+          h('div', { className: 'pc-section' },
+            h('div', { className: 'pc-section-title' }, tr('变换')),
+            h('div', { className: 'pc-row' },
+              h('label', { className: 'pc-label' }, tr('缩放 (%)'), h('input', { className: 'pc-input pc-num', value: scaleInput, inputMode: 'decimal', 'aria-label': tr('缩放 (%)'), onChange: (event) => onScaleInput(event.target.value) })),
+              h('label', { className: 'pc-label' }, tr('旋转 (°)'), h('input', { className: 'pc-input pc-num', value: angleInput, inputMode: 'decimal', 'aria-label': tr('旋转 (°)'), onChange: (event) => onAngleInput(event.target.value) }))),
+            h('div', { className: 'pc-row' },
+              h('label', { className: 'pc-label' }, tr('中心 X'), h('input', { className: 'pc-input pc-num wide', value: centerXInput, inputMode: 'decimal', 'aria-label': tr('中心 X'), onChange: (event) => onCenterXInput(event.target.value) })),
+              h('label', { className: 'pc-label' }, tr('中心 Y'), h('input', { className: 'pc-input pc-num wide', value: centerYInput, inputMode: 'decimal', 'aria-label': tr('中心 Y'), onChange: (event) => onCenterYInput(event.target.value) }))),
+            h('div', { className: 'pc-hint' }, tr('可直接输入缩放、旋转和中心坐标，与拖动预览等效。'))),
+          h('div', { className: 'pc-section' },
+            h('div', { className: 'pc-section-title' }, tr('分辨率')),
+            h('div', { className: 'pc-row' },
+              h('label', { className: 'pc-label' }, tr('宽'), h('input', { className: 'pc-input pc-num', value: widthInput, inputMode: 'numeric', 'aria-label': tr('宽'), onChange: (event) => onWidthInput(event.target.value) })),
+              h('label', { className: 'pc-checkbox' },
+                h('input', { type: 'checkbox', checked: lockAspect, onChange: (event) => onLockChange(event.target.checked) }), tr('等比')),
+              h('label', { className: 'pc-label' }, tr('高'), h('input', { className: 'pc-input pc-num', value: heightInput, inputMode: 'numeric', 'aria-label': tr('高'), onChange: (event) => onHeightInput(event.target.value) }))),
+            h('div', { className: 'pc-hint' }, tr('取消等比后可分别设置宽高，导出区域会同步改变长宽比。'))),
+          h('div', { className: 'pc-section' },
+            h('div', { className: 'pc-section-title' }, tr('切片')),
+            h('div', { className: 'pc-row' },
+              h('label', { className: 'pc-label' }, tr('X 数量'), h('input', { className: 'pc-input pc-num', value: xCountInput, inputMode: 'numeric', 'aria-label': tr('X 数量'), onChange: (event) => { setXCountInput(event.target.value); setPendingExport(false) } })),
+              h('label', { className: 'pc-label' }, tr('X 间隔'), h('input', { className: 'pc-input pc-num', value: xGapInput, inputMode: 'numeric', 'aria-label': tr('X 间隔'), onChange: (event) => { setXGapInput(event.target.value); setPendingExport(false) } }))),
+            h('div', { className: 'pc-row' },
+              h('label', { className: 'pc-label' }, tr('Y 数量'), h('input', { className: 'pc-input pc-num', value: yCountInput, inputMode: 'numeric', 'aria-label': tr('Y 数量'), onChange: (event) => { setYCountInput(event.target.value); setPendingExport(false) } })),
+              h('label', { className: 'pc-label' }, tr('Y 间隔'), h('input', { className: 'pc-input pc-num', value: yGapInput, inputMode: 'numeric', 'aria-label': tr('Y 间隔'), onChange: (event) => { setYGapInput(event.target.value); setPendingExport(false) } }))),
+            h('div', { className: 'pc-hint' }, tr('数量 ≥ 1，间隔 ≥ 0（单位 px）；默认 1×1 即不切分。'))),
+          h('div', { className: 'pc-section' },
+            h('div', { className: 'pc-section-title' }, tr('目标格式')),
+            h('div', { className: 'pc-row' },
+              h('label', { className: 'pc-checkbox' }, h('input', { type: 'radio', name: 'pc-single-format', checked: format === 'jpg', onChange: () => setFormat('jpg') }), 'JPG'),
+              h('label', { className: 'pc-checkbox' }, h('input', { type: 'radio', name: 'pc-single-format', checked: format === 'png', onChange: () => setFormat('png') }), 'PNG'))),
+          h('div', { className: 'pc-section' },
+            h('div', { className: 'pc-section-title' }, tr('文件大小')),
+            h('label', { className: 'pc-row pc-label' }, tr('不超过'), h('input', { className: 'pc-input pc-num wide', value: maxSize, inputMode: 'decimal', placeholder: tr('留空则按最高品质导出'), 'aria-label': tr('文件大小'), onChange: (event) => setMaxSize(event.target.value) }), 'MB'),
+            h('div', { className: 'pc-hint' }, tr('JPG 通过品质控制体积；PNG 无损，忽略该限制。'))),
+          h('div', { className: 'pc-section' },
+            h('div', { className: 'pc-section-title' }, tr('输出文件')),
+            h('div', { className: 'pc-row' },
+              h('input', { className: 'pc-input', style: { flex: '1 1 150px' }, value: outDir, 'aria-label': tr('文件夹'), onChange: (event) => setOutDir(event.target.value) }),
+              h('button', { type: 'button', className: 'pc-btn small', onClick: chooseOutputDir }, icon('folder', 14), tr('选择文件夹…'))),
+            h('label', { className: 'pc-row pc-label' }, tr('文件名'), h('input', {
+              className: 'pc-input', style: { flex: '1 1 120px' }, value: stem, placeholder: tr('文件名（不含后缀）'), 'aria-label': tr('文件名（不含后缀）'),
+              onChange: (event) => { stemEditedRef.current = true; setStem(event.target.value); setPendingExport(false) },
+            }), h('span', { className: 'pc-hint' }, suffix)),
+            h('div', { className: 'pc-hint' }, tr('同名文件自动追加序号；切片时会在输出文件夹下新建以原图命名的子文件夹。'))),
+          h('div', {
+            className: 'pc-coverage-status ' + (covered ? 'is-covered' : 'is-uncovered'),
+            role: 'status', 'aria-live': 'polite',
+          }, icon(covered ? 'check' : 'warning', 14), tr(covered ? '原图已覆盖导出图' : '原图未完全覆盖导出图')),
+          formError ? h('div', { className: 'pc-error', role: 'alert' }, formError) : null) : null)
+
+      const closeMain = () => { if (pendingExport) setPendingExport(false); else onClose() }
+      return h(React.Fragment, null,
+        h(Modal, {
+          title: tr('单张图片调整导出') + ' — ' + item.name,
+          onClose: closeMain, width: 1240, className: 'pc-single-modal', bodyClassName: '', suspended: pendingExport,
+          footer: h(React.Fragment, null,
+            h('button', { type: 'button', className: 'pc-btn primary', disabled: !source || phase !== 'ready', onClick: () => validateAndStart(false) }, tr('开始导出')),
+            h('button', { type: 'button', className: 'pc-btn', disabled: !source || phase !== 'ready', onClick: resetAll }, tr('还原为初始')),
+            h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消'))),
+        }, body),
+        pendingExport ? h(Modal, {
+          title: tr('原图未完全覆盖导出图'), onClose: () => setPendingExport(false), width: 480,
+          footer: h(React.Fragment, null,
+            h('button', { type: 'button', className: 'pc-btn', onClick: () => setPendingExport(false) }, tr('取消')),
+            h('button', { type: 'button', className: 'pc-btn primary', onClick: () => { setPendingExport(false); void validateAndStart(true) } }, tr('仍然导出'))),
+        }, h('div', { className: 'pc-form' },
+          h('div', null, tr('原图未完全覆盖导出图。是否仍要导出？')),
+          h('div', { className: 'pc-hint' }, format === 'png' ? tr('未覆盖区域将显示为透明底色。') : tr('未覆盖区域将以白色填充。')))) : null)
+    }
+
+    function SettingsDialog({ prefs, status, onClose, onSave, onRefreshStatus }) {
+      const [previewEdge, setPreviewEdge] = useState(String(prefs.previewEdge || 1280))
+      const [previewWorkers, setPreviewWorkers] = useState(String(prefs.previewWorkers || 4))
+      const [hqWorkers, setHqWorkers] = useState(String(prefs.hqWorkers || 2))
+      const [cacheSize, setCacheSize] = useState(String(prefs.previewCacheSize || 80))
+      const [loadAll, setLoadAll] = useState(prefs.loadAllThumbnails === true)
+      const [format, setFormat] = useState(prefs.exportFormat === 'png' ? 'png' : 'jpg')
+      const [maxMB, setMaxMB] = useState(prefs.exportMaxMB || '')
+      const [longEdge, setLongEdge] = useState(prefs.exportLongEdge || '')
+      const [refreshing, setRefreshing] = useState(false)
+      const [error, setError] = useState('')
+      const python = status && status.python ? status.python : null
+      const rawOk = python && python.rawpy
+      const refresh = async () => {
+        setRefreshing(true)
+        try { await onRefreshStatus(true) } finally { setRefreshing(false) }
+      }
+      const save = () => {
+        setError('')
+        const edge = Number(previewEdge)
+        const previewThreads = Number(previewWorkers)
+        const hqThreads = Number(hqWorkers)
+        const cacheCount = Number(cacheSize)
+        if (!Number.isInteger(previewThreads) || previewThreads < 1 || previewThreads > 8) { setError(tr('预览并行数需为 1–8 的整数。')); return }
+        if (!Number.isInteger(hqThreads) || hqThreads < 1 || hqThreads > 4) { setError(tr('完整画质并行数需为 1–4 的整数。')); return }
+        if (!Number.isInteger(cacheCount) || cacheCount < 8 || cacheCount > 2000) { setError(tr('缩略图缓存数量需为 8–2000 的整数。')); return }
+        if (maxMB.trim() && (!Number.isFinite(Number(maxMB)) || Number(maxMB) <= 0)) { setError(tr('文件大小请输入正数（MB）。')); return }
+        if (longEdge.trim() && (!/^\d+$/.test(longEdge.trim()) || Number(longEdge) < 1)) { setError(tr('请输入正整数。')); return }
+        onSave({
+          previewEdge: [512, 768, 1024, 1280].includes(edge) ? edge : 1280,
+          previewWorkers: previewThreads, hqWorkers: hqThreads,
+          previewCacheSize: cacheCount, loadAllThumbnails: loadAll,
+          exportFormat: format, exportMaxMB: maxMB.trim(), exportLongEdge: longEdge.trim(),
+        })
+      }
+      return h(Modal, {
+        title: tr('设置'), onClose, width: 600,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消')),
+          h('button', { type: 'button', className: 'pc-btn primary', onClick: save }, tr('保存设置'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('label', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('缩略图最长边')),
+          h('select', { className: 'pc-select', value: previewEdge, onChange: (event) => setPreviewEdge(event.target.value), 'aria-label': tr('缩略图最长边') },
+            [512, 768, 1024, 1280].map((edge) => h('option', { key: edge, value: String(edge) }, edge + ' px'))),
+          h('div', { className: 'pc-hint' }, tr('缩略图按此尺寸降采样加载；越大越清晰，也更占内存。'))),
+        h('div', { className: 'pc-row' },
+          h('label', { className: 'pc-field', style: { flex: '1 1 130px' } },
+            h('span', { className: 'pc-label' }, tr('预览并行数')),
+            h('input', { className: 'pc-input', value: previewWorkers, inputMode: 'numeric', min: 1, max: 8, 'aria-label': tr('预览并行数'), onChange: (event) => setPreviewWorkers(event.target.value) })),
+          h('label', { className: 'pc-field', style: { flex: '1 1 130px' } },
+            h('span', { className: 'pc-label' }, tr('完整画质并行数')),
+            h('input', { className: 'pc-input', value: hqWorkers, inputMode: 'numeric', min: 1, max: 4, 'aria-label': tr('完整画质并行数'), onChange: (event) => setHqWorkers(event.target.value) })),
+          h('label', { className: 'pc-field', style: { flex: '1 1 140px' } },
+            h('span', { className: 'pc-label' }, tr('缩略图缓存数量')),
+            h('input', { className: 'pc-input', value: cacheSize, inputMode: 'numeric', min: 8, max: 2000, 'aria-label': tr('缩略图缓存数量'), onChange: (event) => setCacheSize(event.target.value) }))),
+        h('div', { className: 'pc-hint' }, tr('网格缩略图默认 4 个并行、完整画质默认 2 个并行；数值越大越快，占用的内存也越多。')),
+        h('label', { className: 'pc-field' },
+          h('span', { className: 'pc-row' },
+            h('label', { className: 'pc-checkbox' },
+              h('input', { type: 'checkbox', checked: loadAll, onChange: (event) => setLoadAll(event.target.checked) }),
+              tr('打开文件夹后加载全部缩略图'))),
+          h('div', { className: 'pc-hint' }, tr('适合小文件夹或希望滚动时不再解码的场景；会保留全部缩略图到内存。')),
+          h('div', { className: 'pc-hint' }, tr('默认 80；超出后优先淘汰离可视区域最远的缩略图。') + ' ' + tr('完整画质缓存最多保留 3 张。'))),
+        h('div', { className: 'pc-row' },
+          h('label', { className: 'pc-field', style: { flex: '1 1 140px' } },
+            h('span', { className: 'pc-label' }, tr('默认导出格式')),
+            h('select', { className: 'pc-select', value: format, onChange: (event) => setFormat(event.target.value), 'aria-label': tr('默认导出格式') },
+              h('option', { value: 'jpg' }, 'JPG'), h('option', { value: 'png' }, 'PNG'))),
+          h('label', { className: 'pc-field', style: { flex: '1 1 150px' } },
+            h('span', { className: 'pc-label' }, tr('默认文件大小上限（MB）')),
+            h('input', { className: 'pc-input', value: maxMB, inputMode: 'decimal', onChange: (event) => setMaxMB(event.target.value), placeholder: tr('留空表示按最高品质导出'), 'aria-label': tr('默认文件大小上限（MB）') })),
+          h('label', { className: 'pc-field', style: { flex: '1 1 150px' } },
+            h('span', { className: 'pc-label' }, tr('默认长边像素（批量导出）')),
+            h('input', { className: 'pc-input', value: longEdge, inputMode: 'numeric', onChange: (event) => setLongEdge(event.target.value), placeholder: tr('留空表示不调整分辨率。'), 'aria-label': tr('默认长边像素（批量导出）') }))),
+        h('div', { className: 'pc-section' },
+          h('div', { className: 'pc-section-title' }, tr('图像服务')),
+          !status ? h('div', { className: 'pc-hint' }, tr('正在处理…')) : !status.ok ? h('div', { className: 'pc-error', role: 'alert' }, status.error || tr('未找到 Python 或 Pillow。请安装 Python 3.10+ 与 Pillow，或在插件配置里设置 pythonPath。')) : h(React.Fragment, null,
+            h('div', { className: 'pc-row pc-label', style: { justifyContent: 'space-between' } }, h('span', null, tr('Python')), h('span', null, (python && python.python) || '?')),
+            h('div', { className: 'pc-row pc-label', style: { justifyContent: 'space-between' } }, h('span', null, tr('Pillow')), h('span', null, (python && python.pillow) || tr('未安装'))),
+            h('div', { className: 'pc-row pc-label', style: { justifyContent: 'space-between' } }, h('span', null, tr('RAW 解码（rawpy）')), h('span', null, rawOk || tr('未安装'))),
+            h('div', { className: 'pc-hint', style: { marginTop: '6px' } }, rawOk ? tr('环境正常；缩略图、搬运与导出均可用。') : tr('RAW 解码不可用，普通图片仍可正常使用。'))),
+          h('div', { className: 'pc-row', style: { marginTop: '8px' } },
+            h('button', { type: 'button', className: 'pc-btn small', disabled: refreshing, onClick: refresh }, icon('refresh', 14), refreshing ? tr('正在处理…') : tr('重新检测环境')))),
+        error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null,
+        h('div', { className: 'pc-hint' }, tr('插件偏好保存在浏览器本地，不影响全局 DSH 配置。'))))
+    }
+
+    function TargetFolderDialog({ operation, files, initial, sourceFolder, onClose, onStart, onPickDirectory }) {
+      const [dir, setDir] = useState(initial || '')
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const title = tr(operation === 'move' ? '移动到指定文件夹' : '复制到指定文件夹')
+      const choose = async () => {
+        try { const picked = await onPickDirectory(); if (picked) setDir(picked) } catch (err) { setError(err.message || String(err)) }
+      }
+      const start = async () => {
+        const target = dir.trim()
+        if (!target) { setError(tr('请选择目标文件夹。')); return }
+        if (samePathText(target, sourceFolder)) { setError(tr('目标文件夹不能与当前文件夹相同。')); return }
+        setError('')
+        setBusy(true)
+        try {
+          if (await onStart(target)) onClose()
+        } finally { setBusy(false) }
+      }
+      return h(Modal, {
+        title, onClose, width: 560,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消')),
+          h('button', { type: 'button', className: 'pc-btn primary', disabled: busy, onClick: start }, tr(operation === 'move' ? '移动' : '复制'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-hint' }, title + ' · ' + files.slice(0, 6).join('、') + (files.length > 6 ? ' …' : '')),
+        h('label', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('目标文件夹')),
+          h('div', { className: 'pc-row' },
+            h('input', { className: 'pc-input', style: { flex: '1 1 230px' }, value: dir, autoFocus: true, 'aria-label': tr('目标文件夹'), onChange: (event) => setDir(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); void start() } } }),
+            h('button', { type: 'button', className: 'pc-btn', onClick: choose }, icon('folder', 15), tr('选择文件夹…')))),
+        h('div', { className: 'pc-hint' }, tr('输入或选择目标文件夹；不存在的文件夹会自动创建。同名文件会跳过，不覆盖。')),
+        error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null))
+    }
+
+    function RecycleConfirmDialog({ files, onClose, onConfirm }) {
+      const [busy, setBusy] = useState(false)
+      const confirm = async () => {
+        setBusy(true)
+        try { if (await onConfirm()) onClose() } finally { setBusy(false) }
+      }
+      return h(Modal, {
+        title: tr('移入回收站'), onClose, width: 460,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消')),
+          h('button', { type: 'button', className: 'pc-btn danger', disabled: busy, onClick: confirm }, icon('trash', 15), tr('移入回收站'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', null, tr('确定将选中的 {count} 个文件移入系统回收站吗？', { count: files.length })),
+        h('div', { className: 'pc-hint' }, tr('可在系统回收站中恢复；DSH 选片助手不会永久删除它们。')),
+        h('div', { className: 'pc-outcome-files' }, files.slice(0, 10).join('\n') + (files.length > 10 ? '\n…' : ''))))
+    }
+
+    function StitchDialog({ folder, files, columns, prefs, onClose, onStart, onPickDirectory }) {
+      const [format, setFormat] = useState('png')
+      const [outDir, setOutDir] = useState(prefs.lastOutputDir || folder)
+      const [name, setName] = useState(baseName(folder) + '_缩略图_' + nowStamp())
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const rows = Math.ceil(files.length / columns)
+      const cell = 3840 / columns
+      const height = Math.round(rows * cell) + 200
+      const tooLarge = 3840 * height > 150000000
+      const choose = async () => {
+        try { const picked = await onPickDirectory(); if (picked) setOutDir(picked) } catch (err) { setError(err.message || String(err)) }
+      }
+      const start = async () => {
+        if (!outDir.trim()) { setError(tr('请输入输出文件夹。')); return }
+        const cleanName = name.trim()
+        if (!cleanName) { setError(tr('请输入文件名。')); return }
+        if (/[\\/:*?"<>|]/.test(cleanName)) { setError(tr('文件名不能包含 \\ / : * ? " < > | 字符。')); return }
+        if (tooLarge) { setError(tr('拼接图尺寸过大（{w} × {h}）。请减少选中数量，或增加列数后再导出。', { w: 3840, h: height })); return }
+        setError('')
+        setBusy(true)
+        try {
+          const ok = await onStart({ folder, files, columns, outputDir: outDir.trim(), outputName: cleanName, format }, { lastOutputDir: outDir.trim() })
+          if (ok) onClose()
+        } finally { setBusy(false) }
+      }
+      return h(Modal, {
+        title: tr('拼接缩略图'), onClose, width: 580,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消')),
+          h('button', { type: 'button', className: 'pc-btn primary', disabled: busy || tooLarge, onClick: start }, tr('开始导出'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-hint' }, tr('将把 {count} 张选中图片按当前网格的 {cols} 列拼接，总宽 3840px，并在底部保留原作署名。', { count: files.length, cols: columns })),
+        tooLarge
+          ? h('div', { className: 'pc-error', role: 'alert' }, tr('拼接图尺寸过大（{w} × {h}）。请减少选中数量，或增加列数后再导出。', { w: 3840, h: height }))
+          : h('div', { className: 'pc-hint' }, tr('预计尺寸：{w} × {h} 像素', { w: 3840, h: height })),
+        h('div', { className: 'pc-row' },
+          h('label', { className: 'pc-field', style: { flex: '1 1 160px' } },
+            h('span', { className: 'pc-label' }, tr('输出格式')),
+            h('select', { className: 'pc-select', value: format, onChange: (event) => setFormat(event.target.value), 'aria-label': tr('输出格式') },
+              h('option', { value: 'png' }, 'PNG'), h('option', { value: 'jpg' }, 'JPG'))),
+          h('label', { className: 'pc-field', style: { flex: '1 1 220px' } },
+            h('span', { className: 'pc-label' }, tr('输出文件夹')),
+            h('div', { className: 'pc-row' },
+              h('input', { className: 'pc-input', style: { flex: '1 1 160px' }, value: outDir, 'aria-label': tr('输出文件夹'), onChange: (event) => setOutDir(event.target.value) }),
+              h('button', { type: 'button', className: 'pc-btn small', onClick: choose }, icon('folder', 14), tr('选择文件夹…'))))),
+        h('label', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('文件名（不含后缀）')),
+          h('div', { className: 'pc-row' },
+            h('input', { className: 'pc-input', style: { flex: '1 1 200px' }, value: name, placeholder: tr('例如 旅行_精选'), 'aria-label': tr('文件名（不含后缀）'), onChange: (event) => setName(event.target.value) }),
+            h('span', { className: 'pc-hint' }, format === 'png' ? '.png' : '.jpg'))),
+        h('div', { className: 'pc-hint' }, tr('同名文件会自动追加 (1)、(2)…，不会覆盖。')),
+        error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null))
+    }
+
+    function BatchExportDialog({ folder, files, prefs, onClose, onStart, onPickDirectory }) {
+      const [format, setFormat] = useState(prefs.exportFormat === 'png' ? 'png' : 'jpg')
+      const [longEdge, setLongEdge] = useState(prefs.exportLongEdge || '')
+      const [maxMB, setMaxMB] = useState(prefs.exportMaxMB || '')
+      const [outDir, setOutDir] = useState(prefs.lastOutputDir || folder)
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const choose = async () => {
+        try { const picked = await onPickDirectory(); if (picked) setOutDir(picked) } catch (err) { setError(err.message || String(err)) }
+      }
+      const start = async () => {
+        if (!outDir.trim()) { setError(tr('请输入输出文件夹。')); return }
+        const edgeText = longEdge.trim()
+        if (edgeText && (!/^\d+$/.test(edgeText) || Number(edgeText) < 1)) { setError(tr('请输入正整数。')); return }
+        const sizeText = maxMB.trim()
+        if (sizeText && (!Number.isFinite(Number(sizeText)) || Number(sizeText) <= 0)) { setError(tr('文件大小请输入正数（MB）。')); return }
+        setError('')
+        setBusy(true)
+        try {
+          const ok = await onStart({
+            folder, files, outputDir: outDir.trim(), format,
+            longEdge: edgeText || undefined, maxSizeMB: sizeText || undefined,
+          }, { format, maxMB: sizeText, longEdge: edgeText, lastOutputDir: outDir.trim() })
+          if (ok) onClose()
+        } finally { setBusy(false) }
+      }
+      return h(Modal, {
+        title: tr('批量图片调整导出'), onClose, width: 580,
+        footer: h(React.Fragment, null,
+          h('button', { type: 'button', className: 'pc-btn', onClick: onClose }, tr('取消')),
+          h('button', { type: 'button', className: 'pc-btn primary', disabled: busy, onClick: start }, tr('开始导出'))),
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-hint' }, tr('已选 {count} 张图片。文件名沿用原文件名，同名自动追加序号。', { count: files.length })),
+        h('div', { className: 'pc-row' },
+          h('label', { className: 'pc-field', style: { flex: '1 1 160px' } },
+            h('span', { className: 'pc-label' }, tr('目标格式')),
+            h('select', { className: 'pc-select', value: format, onChange: (event) => setFormat(event.target.value), 'aria-label': tr('目标格式') },
+              h('option', { value: 'jpg' }, 'JPG'), h('option', { value: 'png' }, 'PNG'))),
+          h('label', { className: 'pc-field', style: { flex: '1 1 180px' } },
+            h('span', { className: 'pc-label' }, tr('长边像素')),
+            h('input', { className: 'pc-input', value: longEdge, inputMode: 'numeric', placeholder: tr('留空保持原分辨率；输入后每张图的最长边缩放到该值。'), 'aria-label': tr('长边像素'), onChange: (event) => setLongEdge(event.target.value) }))),
+        h('div', { className: 'pc-hint' }, tr('留空保持原分辨率；输入后每张图的最长边缩放到该值。')),
+        h('label', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('文件大小上限（MB）')),
+          h('input', { className: 'pc-input', style: { maxWidth: '220px' }, value: maxMB, inputMode: 'decimal', placeholder: tr('留空则按最高品质导出'), 'aria-label': tr('文件大小上限（MB）'), onChange: (event) => setMaxMB(event.target.value) })),
+        h('div', { className: 'pc-hint' }, tr('JPG 通过品质控制体积；PNG 无损，忽略该限制。')),
+        h('label', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('输出文件夹')),
+          h('div', { className: 'pc-row' },
+            h('input', { className: 'pc-input', style: { flex: '1 1 230px' }, value: outDir, 'aria-label': tr('输出文件夹'), onChange: (event) => setOutDir(event.target.value) }),
+            h('button', { type: 'button', className: 'pc-btn', onClick: choose }, icon('folder', 15), tr('选择文件夹…')))),
+        error ? h('div', { className: 'pc-error', role: 'alert' }, error) : null))
+    }
+
+    function OutcomeModal({ outcome, onClose, onOpenFolder, onReveal }) {
+      const result = outcome.result
+      const error = outcome.error
+      const cancelled = outcome.cancelled === true
+      if (error && !cancelled) {
+        return h(Modal, {
+          title: tr('操作失败'), onClose, width: 500,
+          footer: h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('确定')),
+        }, h('div', { className: 'pc-form' },
+          h('div', { className: 'pc-error', role: 'alert' }, error),
+          h('div', { className: 'pc-hint' }, tr('刚才的任务已结束。'))))
+      }
+      if (!result) {
+        return h(Modal, {
+          title: cancelled ? tr('任务已取消') : tr('操作完成'), onClose, width: 460,
+          footer: h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('确定')),
+        }, h('div', { className: 'pc-form' },
+          cancelled ? h('div', { className: 'pc-cover-warning' }, tr('已完成的更改不会回滚。')) : null,
+          h('div', { className: 'pc-hint' }, tr('刚才的任务已结束。'))))
+      }
+      const kind = result.kind
+      const count = Number(result.succeeded ?? result.count ?? 0)
+      const total = Number(result.total ?? count)
+      const files = Array.isArray(result.files) ? result.files : []
+      const skipped = Array.isArray(result.skipped) ? result.skipped : []
+      const failed = Array.isArray(result.failed) ? result.failed : []
+      let title = tr('操作完成')
+      if (cancelled) title = tr('任务已取消')
+      else if (kind === 'transfer') title = tr(result.operation === 'move' ? '移动完成' : '复制完成')
+      else if (kind === 'batch-export' || kind === 'single-export' || kind === 'stitch') title = tr('导出完成')
+      const targetDir = result.targetDir || ''
+      const outPath = result.outPath || ''
+      const folderForOpen = targetDir
+      return h(Modal, {
+        title, onClose, width: 620,
+        footer: h(React.Fragment, null,
+          folderForOpen ? h('button', { type: 'button', className: 'pc-btn', onClick: () => { void onReveal(folderForOpen) } }, icon('folder', 14), tr('在文件管理器中打开')) : null,
+          folderForOpen ? h('button', { type: 'button', className: 'pc-btn', onClick: () => { onClose(); onOpenFolder(folderForOpen) } }, tr('在选片助手中打开')) : null,
+          h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('确定'))),
+      },
+      h('div', { className: 'pc-form' },
+        cancelled ? h('div', { className: 'pc-cover-warning' }, tr('已完成的更改不会回滚。')) : null,
+        h('div', { className: 'pc-hint' }, tr('成功 {succeeded} · 跳过 {skipped} · 失败 {failed}（共 {total} 项）', { succeeded: count, skipped: skipped.length, failed: failed.length, total })),
+        targetDir ? h('div', { className: 'pc-row pc-label' }, tr('目标文件夹：{path}', { path: targetDir })) : null,
+        outPath ? h('div', { className: 'pc-row pc-label' }, tr('输出文件：{path}', { path: outPath })) : null,
+        files.length ? h('div', null,
+          h('div', { className: 'pc-label' }, tr('文件列表')),
+          h('div', { className: 'pc-outcome-files' }, files.slice(0, 60).join('\n')),
+          files.length > 60 ? h('div', { className: 'pc-hint' }, tr('已有 {count} 项未显示。', { count: files.length - 60 })) : null) : null,
+        skipped.length ? h('div', null,
+          h('div', { className: 'pc-label' }, tr('跳过 {count} 个同名文件（未覆盖）：', { count: skipped.length })),
+          h('ul', { className: 'pc-outcome-list' }, skipped.slice(0, 30).map((name) => h('li', { key: name }, name))),
+          skipped.length > 30 ? h('div', { className: 'pc-hint' }, tr('已有 {count} 项未显示。', { count: skipped.length - 30 })) : null) : null,
+        failed.length ? h('div', null,
+          h('div', { className: 'pc-error' }, tr('失败 {count} 个：', { count: failed.length })),
+          h('ul', { className: 'pc-outcome-list' }, failed.slice(0, 30).map((entry, index) => h('li', { key: index }, entry.name + '：' + entry.error))),
+          failed.length > 30 ? h('div', { className: 'pc-hint' }, tr('已有 {count} 项未显示。', { count: failed.length - 30 })) : null) : null))
+    }
+
+    function useLocaleTick() {
+      const [, setTick] = useState(0)
+      useEffect(() => {
+        if (!clientCtx || !clientCtx.locale || typeof clientCtx.locale.subscribe !== 'function') return undefined
+        return clientCtx.locale.subscribe(() => setTick((value) => value + 1))
+      }, [])
+    }
+
+    function CuratorPage() {
+      useLocaleTick()
+      const initialPrefs = useMemo(() => readPrefs(), [])
+      const [prefs, setPrefs] = useState(initialPrefs)
+      const prefsRef = useRef(prefs)
+      prefsRef.current = prefs
+      const updatePrefs = useCallback((patch) => {
+        setPrefs((prev) => {
+          const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }
+          prefsRef.current = next
+          writePrefs(next)
+          return next
+        })
+      }, [])
+      const [pathInput, setPathInput] = useState(initialPrefs.lastFolder || '')
+      const [folder, setFolder] = useState('')
+      const folderRef = useRef('')
+      folderRef.current = folder
+      const [images, setImages] = useState([])
+      const imagesRef = useRef(images)
+      imagesRef.current = images
+      const [counts, setCounts] = useState({ common: 0, raw: 0 })
+      const [loadingFolder, setLoadingFolder] = useState(false)
+      const [loadError, setLoadError] = useState('')
+      const [selected, setSelected] = useState(() => new Set())
+      const selectedRef = useRef(selected)
+      selectedRef.current = selected
+      const [lastClicked, setLastClicked] = useState(null)
+      const lastClickedRef = useRef(null)
+      lastClickedRef.current = lastClicked
+      const [nameQuery, setNameQuery] = useState('')
+      const queryOverrideRef = useRef(null)
+      const [zoomIndex, setZoomIndex] = useState(() => clamp(Number(initialPrefs.zoomIndex) || 0, 0, ZOOM_LEVELS.length - 1))
+      const [placeholder, setPlaceholder] = useState(0)
+      const placeholderRef = useRef(0)
+      placeholderRef.current = placeholder
+      const [singleOffsetX, setSingleOffsetX] = useState(null)
+      const singleOffsetRef = useRef(null)
+      singleOffsetRef.current = singleOffsetX
+      const [viewport, setViewport] = useState({ w: 0, h: 0, scrollTop: 0, scrollLeft: 0 })
+      const [status, setStatus] = useState(null)
+      const [statusLoading, setStatusLoading] = useState(false)
+      const [job, setJob] = useState(null)
+      const jobRef = useRef(null)
+      const [outcome, setOutcome] = useState(null)
+      const [modal, setModal] = useState(null)
+      const modalRef = useRef(null)
+      modalRef.current = modal
+      const [toast, setToast] = useState(null)
+      const gridRef = useRef(null)
+      const innerRef = useRef(null)
+      const [innerOffset, setInnerOffset] = useState({ left: 0, top: 0 })
+      const innerOffsetRef = useRef(innerOffset)
+      innerOffsetRef.current = innerOffset
+      const rootRef = useRef(null)
+      const scrollTopRef = useRef(0)
+      const pendingZoomRef = useRef(null)
+      const doubleClickBaseRef = useRef(null)
+      const handledJobRef = useRef(null)
+      const startingJobRef = useRef(false)
+      const initRef = useRef(false)
+      const toastIdRef = useRef(0)
+      const [, setCacheTick] = useState(0)
+      const loaderRef = useRef(null)
+      if (!loaderRef.current) loaderRef.current = new ImageLoadController(() => setCacheTick((value) => value + 1))
+      const loader = loaderRef.current
+
+      const notify = useCallback((message, kind = 'info') => {
+        toastIdRef.current += 1
+        setToast({ message, kind, id: toastIdRef.current })
+      }, [])
+      useEffect(() => {
+        if (!toast) return undefined
+        const timer = setTimeout(() => setToast((current) => (current && current.id === toast.id ? null : current)), toast.kind === 'error' ? 6500 : 4200)
+        return () => clearTimeout(timer)
+      }, [toast])
+
+      const refreshStatus = useCallback(async (force = false) => {
+        setStatusLoading(true)
+        try {
+          const data = force ? await api('/status', { body: { refresh: true } }) : await api('/status')
+          setStatus(data)
+          return data
+        } catch (error) {
+          const failed = { ok: false, error: error.message || String(error), python: { ok: false, error: error.message || String(error) } }
+          setStatus(failed)
+          return failed
+        } finally { setStatusLoading(false) }
+      }, [])
+      useEffect(() => { void refreshStatus(false) }, [refreshStatus])
+      useEffect(() => {
+        loader.configure({
+          previewWorkers: prefs.previewWorkers,
+          hqWorkers: prefs.hqWorkers,
+          previewCacheSize: prefs.previewCacheSize,
+          loadAllThumbnails: prefs.loadAllThumbnails,
+        })
+      }, [loader, prefs.previewWorkers, prefs.hqWorkers, prefs.previewCacheSize, prefs.loadAllThumbnails])
+      useEffect(() => () => { loader.clear() }, [loader])
+
+      const openFolder = useCallback(async (value, options = {}) => {
+        const text = String(value ?? '').trim()
+        if (!text) { setLoadError(tr('请先打开图片文件夹。')); return false }
+        setLoadingFolder(true)
+        setLoadError('')
+        try {
+          const data = await api('/list', { body: { folder: text } })
+          loader.clear()
+          placeholderRef.current = 0
+          setPlaceholder(0)
+          setSingleOffsetX(null)
+          doubleClickBaseRef.current = null
+          setFolder(data.folder)
+          setImages(data.images)
+          setCounts(data.counts || { common: 0, raw: 0 })
+          setSelected(new Set())
+          selectedRef.current = new Set()
+          setLastClicked(null)
+          lastClickedRef.current = null
+          setNameQuery('')
+          queryOverrideRef.current = null
+          setPathInput(data.folder)
+          if (options.resetView !== false) {
+            setZoomIndex(0)
+            pendingZoomRef.current = null
+            if (gridRef.current) { gridRef.current.scrollTop = 0; gridRef.current.scrollLeft = 0 }
+            scrollTopRef.current = 0
+            setViewport((prev) => ({ ...prev, scrollTop: 0, scrollLeft: 0 }))
+            updatePrefs((prev) => ({
+              ...prev, lastFolder: data.folder, zoomIndex: 0,
+              recentFolders: [data.folder, ...(prev.recentFolders || []).filter((x) => x !== data.folder)].slice(0, 10),
+            }))
+          } else {
+            updatePrefs((prev) => ({
+              ...prev, lastFolder: data.folder,
+              recentFolders: [data.folder, ...(prev.recentFolders || []).filter((x) => x !== data.folder)].slice(0, 10),
+            }))
+          }
+          setModal(null)
+          requestAnimationFrame(() => { if (rootRef.current) rootRef.current.focus({ preventScroll: true }) })
+          return true
+        } catch (error) {
+          setLoadError(error.message || String(error))
+          if (folderRef.current) setPathInput(folderRef.current)
+          return false
+        } finally { setLoadingFolder(false) }
+      }, [loader, updatePrefs])
+
+      useEffect(() => {
+        if (initRef.current) return
+        initRef.current = true
+        const initial = prefsRef.current.lastFolder
+        if (initial) { setPathInput(initial); void openFolder(initial, { resetView: true }) }
+      }, [openFolder])
+
+      const refreshFolder = useCallback(async () => {
+        const current = folderRef.current
+        if (!current) return
+        try {
+          const data = await api('/list', { body: { folder: current } })
+          loader.clear()
+          placeholderRef.current = 0
+          setPlaceholder(0)
+          setSingleOffsetX(null)
+          doubleClickBaseRef.current = null
+          setFolder(data.folder)
+          setImages(data.images)
+          setCounts(data.counts || { common: 0, raw: 0 })
+          setSelected(new Set())
+          selectedRef.current = new Set()
+          setLastClicked(null)
+          lastClickedRef.current = null
+          setNameQuery('')
+          queryOverrideRef.current = null
+        } catch (error) {
+          notify(error.message || String(error), 'error')
+        }
+      }, [loader, notify])
+
+      const pickDirectory = useCallback(async () => {
+        const ws = (clientCtx && typeof clientCtx.get === 'function' && clientCtx.get('uiWorkspace')) || (clientCtx && clientCtx.uiWorkspace)
+        if (!ws || typeof ws.pickDirectory !== 'function') {
+          notify(tr('当前环境没有可用的文件夹选择器，请直接输入路径。'), 'error')
+          return null
+        }
+        try {
+          const picked = await ws.pickDirectory()
+          return typeof picked === 'string' && picked ? picked : null
+        } catch (error) {
+          notify(error.message || String(error), 'error')
+          return null
+        }
+      }, [notify])
+      const pickMainFolder = useCallback(async () => {
+        const picked = await pickDirectory()
+        if (picked) { setPathInput(picked); await openFolder(picked, { resetView: true }) }
+      }, [openFolder, pickDirectory])
+
+      useEffect(() => {
+        if (images.length === 0) { if (selected.size === 0) setNameQuery((prev) => (prev ? prev : '')); return }
+        if (queryOverrideRef.current !== null) {
+          setNameQuery(queryOverrideRef.current)
+          queryOverrideRef.current = null
+          return
+        }
+        const names = images.filter((item) => selected.has(item.name)).map((item) => item.name)
+        setNameQuery(names.join(','))
+      }, [selected, images])
+
+      const selectAll = useCallback(() => {
+        const list = imagesRef.current
+        if (list.length === 0) return
+        const next = new Set(list.map((item) => item.name))
+        queryOverrideRef.current = list.map((item) => item.name).join(',')
+        setSelected(next)
+        selectedRef.current = next
+        setLastClicked(list[list.length - 1].name)
+      }, [])
+      const clearSelection = useCallback(() => {
+        const next = new Set()
+        setSelected(next)
+        selectedRef.current = next
+        setLastClicked(null)
+        lastClickedRef.current = null
+        queryOverrideRef.current = ''
+        setNameQuery('')
+      }, [])
+      const submitMatch = useCallback(async () => {
+        if (!folderRef.current) { notify(tr('请先打开图片文件夹。'), 'info'); return }
+        try {
+          const data = await api('/match', { body: { folder: folderRef.current, query: nameQuery } })
+          queryOverrideRef.current = data.matched.join(',')
+          const next = new Set(data.matched)
+          setSelected(next)
+          selectedRef.current = next
+          setLastClicked(data.matched.length ? data.matched[data.matched.length - 1] : null)
+          if (data.unmatched && data.unmatched.length) notify(tr('未匹配：{names}', { names: data.unmatched.join('、') }), 'info')
+          else if (data.tokens.length > 0 && data.matched.length === 0) notify(tr('文件名匹配未找到任何文件。'), 'info')
+        } catch (error) { notify(error.message || String(error), 'error') }
+      }, [nameQuery, notify])
+      const toggleIndex = useCallback((index, shiftKey) => {
+        const list = imagesRef.current
+        const item = list[index]
+        if (!item) return
+        const next = new Set(selectedRef.current)
+        const anchor = lastClickedRef.current
+        if (shiftKey && anchor) {
+          const anchorIndex = list.findIndex((candidate) => candidate.name === anchor)
+          if (anchorIndex >= 0) {
+            const start = Math.min(anchorIndex, index)
+            const end = Math.max(anchorIndex, index)
+            for (let i = start; i <= end; i += 1) next.add(list[i].name)
+          } else if (next.has(item.name)) next.delete(item.name)
+          else next.add(item.name)
+        } else if (next.has(item.name)) next.delete(item.name)
+        else next.add(item.name)
+        queryOverrideRef.current = null
+        selectedRef.current = next
+        setSelected(next)
+        setLastClicked(item.name)
+        lastClickedRef.current = item.name
+      }, [])
+      const requireSelection = useCallback(() => {
+        const names = imagesRef.current.filter((item) => selectedRef.current.has(item.name)).map((item) => item.name)
+        if (names.length === 0) { notify(tr('没有选中图片，请先勾选或按文件名匹配。'), 'info'); return null }
+        return names
+      }, [notify])
+
+      const startJob = useCallback(async (action, payload) => {
+        if (jobRef.current || startingJobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return false }
+        startingJobRef.current = true
+        try {
+          const data = await api('/job', { body: { action, ...payload } })
+          jobRef.current = data.job
+          setJob(data.job)
+          setOutcome(null)
+          return true
+        } catch (error) {
+          notify(error.message || String(error), 'error')
+          return false
+        } finally {
+          startingJobRef.current = false
+        }
+      }, [notify])
+      const cancelJob = useCallback(async () => {
+        const current = jobRef.current
+        if (!current) return
+        try {
+          const data = await api('/cancel', { body: { id: current.id } })
+          jobRef.current = data.job
+          setJob(data.job)
+        } catch (error) { notify(error.message || String(error), 'error') }
+      }, [notify])
+
+      useEffect(() => {
+        const current = job
+        if (!current || current.status !== 'running') return undefined
+        const id = current.id
+        let stopped = false
+        let failures = 0
+        const tick = async () => {
+          try {
+            const data = await api('/job?id=' + encodeURIComponent(id))
+            if (stopped) return
+            failures = 0
+            if (data.job && data.job.id === id) {
+              jobRef.current = data.job
+              setJob(data.job)
+            }
+          } catch (error) {
+            if (stopped) return
+            failures += 1
+            if (failures === 5) notify(tr('无法获取任务状态，正在重试…'), 'info')
+          }
+        }
+        const timer = setInterval(tick, 300)
+        return () => { stopped = true; clearInterval(timer) }
+      }, [job && job.id, job && job.status])
+
+      useEffect(() => {
+        const current = job
+        if (!current || current.status === 'running') return
+        if (handledJobRef.current === current.id) return
+        handledJobRef.current = current.id
+        const clearTransferSelection = () => {
+          const next = new Set()
+          setSelected(next)
+          selectedRef.current = next
+          setLastClicked(null)
+          lastClickedRef.current = null
+          queryOverrideRef.current = ''
+          setNameQuery('')
+        }
+        const finish = async () => {
+          if (current.status === 'cancelled') {
+            const result = current.result || null
+            const succeeded = Number(result && (result.succeeded ?? result.count) || 0)
+            if (result && ((result.kind === 'transfer' && result.operation === 'move') || result.kind === 'recycle') && succeeded > 0) {
+              await refreshFolder()
+            }
+            jobRef.current = null
+            setJob(null)
+            setOutcome({ kind: current.type, result: result || undefined, cancelled: true })
+            return
+          }
+          if (current.status === 'error') {
+            jobRef.current = null
+            setJob(null)
+            setOutcome({ kind: current.type, error: current.error || tr('任务失败') })
+            return
+          }
+          const result = current.result || {}
+          const succeeded = Number(result.succeeded ?? result.count ?? 0)
+          if ((result.kind === 'transfer' && result.operation === 'move') || result.kind === 'recycle') {
+            if (succeeded > 0) await refreshFolder()
+          } else if (result.kind === 'transfer' && succeeded > 0) {
+            clearTransferSelection()
+          }
+          jobRef.current = null
+          setJob(null)
+          setOutcome({ kind: current.type, result })
+        }
+        void finish()
+      }, [job, notify, refreshFolder])
+
+      useEffect(() => {
+        let stopped = false
+        api('/jobs').then((data) => {
+          if (stopped || jobRef.current) return
+          const running = (data.jobs || []).find((item) => item.status === 'running' || item.cancelling)
+          if (running) {
+            jobRef.current = running
+            setJob(running)
+          }
+        }).catch(() => {})
+        return () => { stopped = true }
+      }, [])
+
+      useEffect(() => {
+        const el = gridRef.current
+        if (!el) return undefined
+        const sync = () => {
+          const w = el.clientWidth
+          const h = el.clientHeight
+          setViewport((prev) => (prev.w === w && prev.h === h ? prev : { ...prev, w, h }))
+        }
+        sync()
+        if (typeof ResizeObserver !== 'undefined') {
+          const observer = new ResizeObserver(sync)
+          observer.observe(el)
+          return () => observer.disconnect()
+        }
+        window.addEventListener('resize', sync)
+        return () => window.removeEventListener('resize', sync)
+      }, [])
+
+      const onGridScroll = useCallback((event) => {
+        const el = event.currentTarget
+        scrollTopRef.current = el.scrollTop
+        setViewport((prev) => (prev.scrollTop === el.scrollTop && prev.scrollLeft === el.scrollLeft ? prev : { ...prev, scrollTop: el.scrollTop, scrollLeft: el.scrollLeft }))
+      }, [])
+
+      useLayoutEffect(() => {
+        const inner = innerRef.current
+        if (!inner) return
+        const left = inner.offsetLeft
+        const top = inner.offsetTop
+        setInnerOffset((prev) => (prev.left === left && prev.top === top ? prev : { left, top }))
+      }, [images, zoomIndex, placeholder, viewport.w, viewport.h])
+
+      useLayoutEffect(() => {
+        const el = gridRef.current
+        if (!el) return
+        const metrics = tileMetrics(zoomIndex, el.clientWidth, images.length, placeholder, singleOffsetX)
+        const maxTop = Math.max(0, metrics.contentHeight - el.clientHeight)
+        const maxLeft = Math.max(0, metrics.contentWidth - el.clientWidth)
+        const top = Math.min(el.scrollTop, maxTop)
+        const left = Math.min(el.scrollLeft, maxLeft)
+        if (el.scrollTop !== top) el.scrollTop = top
+        if (el.scrollLeft !== left) el.scrollLeft = left
+        scrollTopRef.current = top
+        setViewport((prev) => (prev.scrollTop === top && prev.scrollLeft === left ? prev : { ...prev, scrollTop: top, scrollLeft: left }))
+      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h])
+
+      const zoomToIndex = useCallback((targetIndex, anchor) => {
+        const el = gridRef.current
+        if (!el || images.length === 0) return false
+        const next = clamp(targetIndex, 0, ZOOM_LEVELS.length - 1)
+        if (next === zoomIndex) return false
+        const bounds = el.getBoundingClientRect()
+        const point = anchor ? { x: anchor.x - bounds.left, y: anchor.y - bounds.top } : { x: el.clientWidth / 2, y: el.clientHeight / 2 }
+        const mouse = { x: clamp(point.x, 0, el.clientWidth), y: clamp(point.y, 0, el.clientHeight) }
+        const oldPlaceholder = placeholderRef.current
+        const oldMetrics = tileMetrics(zoomIndex, el.clientWidth, images.length, oldPlaceholder, singleOffsetRef.current)
+        const oldTile = Math.max(1, oldMetrics.tile)
+        const oldOffsetX = oldMetrics.offsetX
+        const innerLeft = innerOffsetRef.current.left
+        const innerTop = innerOffsetRef.current.top
+        const newCols = zoomColumns(next)
+        const newBase = tileMetrics(next, el.clientWidth, images.length, 0)
+        const newTile = Math.max(1, newBase.tile)
+        const contentX = el.scrollLeft + mouse.x - innerLeft - oldOffsetX
+        const contentY = el.scrollTop + mouse.y - innerTop
+        const oldCol = Math.floor(contentX / oldTile)
+        const oldRow = Math.floor(contentY / oldTile)
+        const anchorPos = oldRow * oldMetrics.cols + oldCol
+        const anchorIndex = oldCol >= 0 && oldCol < oldMetrics.cols && anchorPos >= oldPlaceholder && anchorPos < oldPlaceholder + images.length
+          ? anchorPos - oldPlaceholder : -1
+        let newPlaceholder = 0
+        let targetTop = 0
+        let targetLeft = 0
+        let nextSingleOffset = null
+        if (anchorIndex >= 0) {
+          const offsetRatio = clamp((contentY - oldRow * oldTile) / oldTile, 0, 1)
+          if (newCols === 1) {
+            // 单列：把锚点图片所在行对齐到鼠标纵坐标；水平方向保持鼠标在图片内的相对位置。
+            newPlaceholder = 0
+            const oldRelativeX = clamp(contentX - oldCol * oldTile, 0, oldTile)
+            const scaledRelativeX = oldRelativeX * (newTile / oldTile)
+            if (newTile <= el.clientWidth) {
+              nextSingleOffset = clamp(mouse.x - innerLeft - scaledRelativeX, 0, el.clientWidth - newTile)
+              targetLeft = 0
+            } else {
+              nextSingleOffset = 0
+              targetLeft = innerLeft + scaledRelativeX - mouse.x
+            }
+            targetTop = innerTop + anchorIndex * newTile + offsetRatio * newTile - mouse.y
+          } else {
+            // 多列：在图片列表最前端补 0..newCols-1 个空占位格，把锚点图片推到鼠标所在列。
+            const desiredCol = clamp(Math.floor((mouse.x - innerLeft) / newTile), 0, newCols - 1)
+            newPlaceholder = ((desiredCol - anchorIndex) % newCols + newCols) % newCols
+            const newRow = Math.floor((anchorIndex + newPlaceholder) / newCols)
+            targetTop = innerTop + newRow * newTile + offsetRatio * newTile - mouse.y
+            targetLeft = 0
+            nextSingleOffset = null
+          }
+          if (el.scrollTop === 0 && targetTop < 0) {
+            newPlaceholder = 0
+            targetTop = 0
+          }
+        } else {
+          // 鼠标落在占位格/图片外：让当前第一个可见图片缩放后仍位于首行。
+          const firstRow = Math.floor(Math.max(0, el.scrollTop - innerTop) / oldTile)
+          const firstIndex = clamp(firstRow * oldMetrics.cols - oldPlaceholder, 0, images.length - 1)
+          newPlaceholder = 0
+          targetTop = innerTop + Math.floor(firstIndex / newCols) * newTile
+          nextSingleOffset = null
+        }
+        pendingZoomRef.current = { placeholder: newPlaceholder, scrollTop: targetTop, scrollLeft: targetLeft, singleOffset: nextSingleOffset }
+        if (newCols !== 1) doubleClickBaseRef.current = null
+        placeholderRef.current = newPlaceholder
+        singleOffsetRef.current = nextSingleOffset
+        setPlaceholder(newPlaceholder)
+        setSingleOffsetX(nextSingleOffset)
+        setZoomIndex(next)
+        updatePrefs({ zoomIndex: next })
+        return true
+      }, [images.length, updatePrefs, zoomIndex])
+
+      const zoomAt = useCallback((delta, anchor) => {
+        zoomToIndex(clamp(zoomIndex + delta, 0, ZOOM_LEVELS.length - 1), anchor)
+      }, [zoomIndex, zoomToIndex])
+
+      const handleTileDoubleClick = useCallback((index, event) => {
+        const anchor = event ? { x: event.clientX, y: event.clientY } : null
+        const cols = zoomColumns(zoomIndex)
+        if (cols === 1 && doubleClickBaseRef.current !== null) {
+          const target = doubleClickBaseRef.current
+          doubleClickBaseRef.current = null
+          zoomToIndex(target, anchor)
+          return
+        }
+        if (cols === 1 && zoomIndex === SINGLE_COLUMN_ZOOM_INDEX) return
+        doubleClickBaseRef.current = zoomIndex
+        zoomToIndex(SINGLE_COLUMN_ZOOM_INDEX, anchor)
+      }, [zoomIndex, zoomToIndex])
+
+      useLayoutEffect(() => {
+        const pending = pendingZoomRef.current
+        if (!pending) return
+        const el = gridRef.current
+        if (!el) { pendingZoomRef.current = null; return }
+        pendingZoomRef.current = null
+        if (images.length === 0) return
+        const metrics = tileMetrics(zoomIndex, el.clientWidth, images.length, pending.placeholder, pending.singleOffset)
+        const maxTop = Math.max(0, metrics.contentHeight - el.clientHeight)
+        const maxLeft = Math.max(0, metrics.contentWidth - el.clientWidth)
+        el.scrollTop = clamp(pending.scrollTop, 0, maxTop)
+        el.scrollLeft = clamp(pending.scrollLeft, 0, maxLeft)
+        scrollTopRef.current = el.scrollTop
+        setViewport((prev) => ({ ...prev, scrollTop: el.scrollTop, scrollLeft: el.scrollLeft }))
+      }, [zoomIndex, placeholder, singleOffsetX])
+
+      useEffect(() => {
+        const el = gridRef.current
+        if (!el) return undefined
+        const onWheel = (event) => {
+          if (event.ctrlKey || event.metaKey) {
+            event.preventDefault()
+            zoomAt(event.deltaY < 0 ? 1 : -1, { x: event.clientX, y: event.clientY })
+            return
+          }
+          if (!event.deltaY || images.length === 0) return
+          if (event.deltaY < 0 && el.scrollTop === 0 && placeholderRef.current > 0) {
+            event.preventDefault()
+            placeholderRef.current = 0
+            setPlaceholder(0)
+            return
+          }
+          const metrics = tileMetrics(zoomIndex, el.clientWidth, images.length, placeholderRef.current, singleOffsetRef.current)
+          const amount = wheelScrollDelta(el.clientHeight, metrics.tile, event.deltaY, event.deltaMode)
+          if (!amount) return
+          event.preventDefault()
+          el.scrollTop = clamp(el.scrollTop + amount, 0, Math.max(0, metrics.contentHeight - el.clientHeight))
+          scrollTopRef.current = el.scrollTop
+          setViewport((prev) => (prev.scrollTop === el.scrollTop ? prev : { ...prev, scrollTop: el.scrollTop }))
+        }
+        el.addEventListener('wheel', onWheel, { passive: false })
+        return () => el.removeEventListener('wheel', onWheel)
+      }, [zoomAt, zoomIndex, images.length])
+
+      const openTarget = useCallback((operation) => {
+        const files = requireSelection()
+        if (!files) return
+        if (jobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        const last = prefsRef.current.lastOutputDir
+        const initial = last && !samePathText(last, folderRef.current) ? last : (parentPath(folderRef.current) || '')
+        setModal({ type: 'target', operation, files, initial })
+      }, [notify, requireSelection])
+      const openRecycle = useCallback(() => {
+        const files = requireSelection()
+        if (!files) return
+        if (jobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        setModal({ type: 'recycle', files })
+      }, [notify, requireSelection])
+      const openStitch = useCallback(() => {
+        const files = requireSelection()
+        if (!files) return
+        if (jobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        setModal({ type: 'stitch', files, columns: zoomColumns(zoomIndex) })
+      }, [notify, requireSelection, zoomIndex])
+      const openAdjust = useCallback(() => {
+        const files = requireSelection()
+        if (!files) return
+        if (jobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        if (files.length === 1) {
+          const item = imagesRef.current.find((candidate) => candidate.name === files[0])
+          if (item) setModal({ type: 'single', item })
+        } else setModal({ type: 'batch', files })
+      }, [notify, requireSelection])
+      const runTransfer = useCallback((operation, newFolder) => {
+        const files = requireSelection()
+        if (!files) return
+        if (jobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        void startJob('transfer', { folder: folderRef.current, files, operation, newFolder: !!newFolder })
+      }, [notify, requireSelection, startJob])
+
+      const handleKeyDown = (event) => {
+        if (modalRef.current) return
+        const target = event.target
+        const tag = target && target.tagName ? target.tagName : ''
+        const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)
+        const mod = event.ctrlKey || event.metaKey
+        const key = (event.key || '').toLowerCase()
+        if (event.key === 'Escape' && !editable) {
+          if (selectedRef.current.size > 0) { event.preventDefault(); clearSelection() }
+          return
+        }
+        if (mod && key === 'a' && !editable) {
+          if (imagesRef.current.length > 0) { event.preventDefault(); selectAll() }
+          return
+        }
+        if (mod && key === 's') {
+          event.preventDefault()
+          if (event.shiftKey) openAdjust()
+          else openStitch()
+          return
+        }
+        if (mod && !event.shiftKey && key === 'c' && !editable) {
+          if (selectedRef.current.size > 0) { event.preventDefault(); openTarget('copy') }
+          return
+        }
+        if (mod && !event.shiftKey && key === 'x' && !editable) {
+          if (selectedRef.current.size > 0) { event.preventDefault(); openTarget('move') }
+          return
+        }
+        if ((event.key === 'Delete' || event.key === 'Backspace') && !editable) {
+          if (selectedRef.current.size > 0) { event.preventDefault(); openRecycle() }
+        }
+      }
+      const onRootMouseDown = (event) => {
+        const target = event.target
+        const interactive = target && typeof target.closest === 'function'
+          ? target.closest('button, input, select, textarea, a, label, option')
+          : null
+        if (interactive) return
+        if (rootRef.current) rootRef.current.focus({ preventScroll: true })
+      }
+
+      const rawUnavailable = status !== null && status.ok && !(status.python && status.python.rawpy)
+      const actionsDisabled = selected.size === 0 || job !== null || loadingFolder
+      const metrics = tileMetrics(zoomIndex, viewport.w, images.length, placeholder, singleOffsetX)
+      const fullQualityMode = metrics.cols === 1
+      let visibleStartPos = 0
+      let visibleEndPos = 0
+      let visibleStart = 0
+      let visibleEnd = 0
+      if (images.length > 0 && viewport.w > 0 && viewport.h > 0) {
+        const startRow = Math.max(0, Math.floor(viewport.scrollTop / Math.max(1, metrics.tile)) - 2)
+        const endRow = Math.min(metrics.rows, Math.ceil((viewport.scrollTop + viewport.h) / Math.max(1, metrics.tile)) + 2)
+        visibleStartPos = startRow * metrics.cols
+        visibleEndPos = Math.min(metrics.rows * metrics.cols, endRow * metrics.cols)
+        visibleStart = Math.max(0, visibleStartPos - placeholder)
+        visibleEnd = Math.min(images.length, visibleEndPos - placeholder)
+      }
+      const loaderTaskFor = (index) => {
+        const item = images[index]
+        const kind = fullQualityMode ? 'image' : 'thumb'
+        const edge = fullQualityMode ? 0 : prefs.previewEdge
+        return {
+          key: kind + '|' + folder + '|' + item.name + '|' + item.version + '|' + edge,
+          kind, folder, name: item.name, version: item.version, edge, index,
+          url: apiUrl(fullQualityMode ? '/image' : '/thumb', { folder, name: item.name, edge, v: item.version }),
+        }
+      }
+      const tiles = []
+      for (let position = visibleStartPos; position < visibleEndPos; position += 1) {
+        const index = position - placeholder
+        if (index < 0 || index >= images.length) continue
+        const row = Math.floor(position / metrics.cols)
+        const col = position % metrics.cols
+        const left = metrics.offsetX + col * metrics.tile
+        const top = row * metrics.tile
+        const task = loaderTaskFor(index)
+        const tileViewportLeft = innerOffset.left - viewport.scrollLeft + left
+        const tileViewportTop = innerOffset.top - viewport.scrollTop + top
+        const visibleWidth = Math.max(0, Math.min(viewport.w, tileViewportLeft + metrics.tile) - Math.max(0, tileViewportLeft))
+        const visibleHeight = Math.max(0, Math.min(viewport.h, tileViewportTop + metrics.tile) - Math.max(0, tileViewportTop))
+        const metaLeft = 6 + Math.max(0, -tileViewportLeft)
+        const metaBottom = 6 + Math.max(0, tileViewportTop + metrics.tile - viewport.h)
+        const metaMaxWidth = Math.max(0, visibleWidth - 12)
+        tiles.push(h(Tile, {
+          key: images[index].name, item: images[index], index, left, top,
+          tile: metrics.tile, checked: selected.has(images[index].name),
+          rawUnavailable, display: loader.getDisplay(task.key), onToggle: toggleIndex,
+          metaLeft, metaBottom, metaMaxWidth, metaVisible: visibleWidth >= 34 && visibleHeight >= 26,
+          onDoubleClick: handleTileDoubleClick,
+        }))
+      }
+      useEffect(() => {
+        if (!folder || images.length === 0) {
+          loader.setDesired([], 0)
+          return
+        }
+        const order = []
+        for (let index = visibleStart; index < visibleEnd; index += 1) order.push(index)
+        if (!fullQualityMode && prefs.loadAllThumbnails) {
+          for (let index = 0; index < images.length; index += 1) {
+            if (index < visibleStart || index >= visibleEnd) order.push(index)
+          }
+        }
+        const tasks = order.map((index) => loaderTaskFor(index))
+        const centerRow = Math.floor((viewport.scrollTop + viewport.h / 2 - innerOffset.top) / Math.max(1, metrics.tile))
+        const centerCol = clamp(
+          Math.floor((viewport.scrollLeft + viewport.w / 2 - innerOffset.left - metrics.offsetX) / Math.max(1, metrics.tile)),
+          0, Math.max(0, metrics.cols - 1),
+        )
+        const focusIndex = clamp(
+          centerRow * metrics.cols + centerCol - placeholder,
+          0, Math.max(0, images.length - 1),
+        )
+        loader.setDesired(tasks, focusIndex)
+      }, [loader, folder, images, zoomIndex, placeholder, viewport.w, viewport.h, viewport.scrollTop, prefs.previewEdge, prefs.loadAllThumbnails])
+      const loadSummary = loader.summary()
+      const loadingDone = loadSummary.ready + loadSummary.error
+      const isLoadingImages = loadSummary.active > 0 || loadSummary.queued > 0
+      const loadHint = isLoadingImages
+        ? tr(loadSummary.kind === 'image' ? '正在加载 {done} / {total} 张完整图片' : '正在加载 {done} / {total} 张缩略图', { done: loadingDone, total: loadSummary.total })
+        : tr('Ctrl + 滚轮缩放 · 双击图片放大单列')
+      const zoomText = metrics.cols === 1 ? tr('1 列 · {pct}', { pct: formatPercent(metrics.z) }) : tr('{cols} 列', { cols: metrics.cols })
+
+      let jobText = ''
+      if (job) {
+        const count = job.total || 0
+        if (job.type === 'transfer') jobText = tr(job.title && job.title.includes('移动') ? '正在移动 {count} 个文件' : '正在复制 {count} 个文件', { count })
+        else if (job.type === 'recycle') jobText = tr('正在移入回收站（{count} 个文件）', { count })
+        else if (job.type === 'stitch') jobText = tr('正在拼接 {count} 张缩略图', { count })
+        else if (job.type === 'batch-export') jobText = tr('正在导出 {count} 张图片', { count })
+        else if (job.type === 'single-export') jobText = tr('正在导出单张图片')
+        else jobText = tr('正在处理…')
+      }
+      return h('div', {
+        className: 'pc-root', ref: rootRef, tabIndex: -1, onKeyDown: handleKeyDown, onMouseDown: onRootMouseDown,
+      },
+      h('style', null, CSS),
+      h('header', { className: 'pc-header' },
+        h('div', { className: 'pc-brand' },
+          h('div', { className: 'pc-logo' }, h(BrandMark, { size: 22 })),
+          h('div', null, h('h1', { className: 'pc-title' }, tr('选片助手')), h('div', { className: 'pc-subtitle' }, tr('浏览、勾选、整理与导出，一个工作台完成。')))),
+        h('form', { className: 'pc-pathform', onSubmit: (event) => { event.preventDefault(); void openFolder(pathInput, { resetView: true }) } },
+          h('label', { className: 'pc-sr', htmlFor: 'pc-folder-path' }, tr('图片文件夹路径')),
+          h('input', {
+            id: 'pc-folder-path', className: 'pc-input', value: pathInput, spellCheck: false, autoComplete: 'off',
+            placeholder: tr('例如 D:\\Photos\\旅行 或 /home/me/photos'), 'aria-label': tr('图片文件夹路径'),
+            title: tr('粘贴或输入图片文件夹路径，按 Enter 开始读取'),
+            onChange: (event) => setPathInput(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' && !(event.nativeEvent && event.nativeEvent.isComposing)) {
+                event.preventDefault()
+                void openFolder(pathInput, { resetView: true })
+              }
+            },
+          }),
+          h('button', { type: 'button', className: 'pc-btn', disabled: loadingFolder, title: tr('选择图片文件夹'), onClick: pickMainFolder }, icon('folder', 15), tr('选择文件夹…'))),
+        h('div', { className: 'pc-headmeta' },
+          h('span', { className: 'pc-status', title: status && !status.ok ? status.error : rawUnavailable ? tr('未安装 rawpy：RAW 图片无法解码，普通图片可正常使用。') : tr('图像服务就绪') },
+            h('span', { className: 'pc-dot' + (status === null ? ' idle' : status.ok ? (rawUnavailable ? ' warn' : '') : ' bad') }),
+            status === null ? tr('正在处理…') : status.ok ? (rawUnavailable ? tr('普通图片可用 · RAW 未启用') : tr('图像服务就绪')) : tr('环境未就绪')),
+          h('button', { type: 'button', className: 'pc-icon-btn', title: tr('打开设置'), 'aria-label': tr('打开设置'), onClick: () => setModal({ type: 'settings' }) }, icon('settings', 17)))),
+      loadError ? h('div', { className: 'pc-banner error', role: 'alert' },
+        icon('warning', 17), h('div', { className: 'pc-banner-text' }, loadError),
+        h('button', { type: 'button', className: 'pc-icon-btn', 'aria-label': tr('关闭'), onClick: () => setLoadError('') }, icon('close', 15))) : null,
+      status && !status.ok ? h('div', { className: 'pc-banner warn', role: 'status' },
+        icon('warning', 17),
+        h('div', { className: 'pc-banner-text' }, tr('未找到 Python 或 Pillow。请安装 Python 3.10+ 与 Pillow，或在插件配置里设置 pythonPath。')),
+        h('button', { type: 'button', className: 'pc-btn small', disabled: statusLoading, title: tr('重新检测 Python/Pillow/rawpy 环境'), onClick: () => { void refreshStatus(true) } }, icon('refresh', 14), tr('重新检测')),
+        h('button', { type: 'button', className: 'pc-btn small', title: tr('打开设置'), onClick: () => setModal({ type: 'settings' }) }, tr('设置'))) : null,
+      rawUnavailable ? h('div', { className: 'pc-banner warn', role: 'status' },
+        icon('warning', 17),
+        h('div', { className: 'pc-banner-text' }, tr('未安装 rawpy：RAW 图片无法解码，普通图片可正常使用。')),
+        h('button', { type: 'button', className: 'pc-btn small', title: tr('打开设置'), onClick: () => setModal({ type: 'settings' }) }, tr('设置'))) : null,
+      h('section', { className: 'pc-toolbar', 'aria-label': tr('选片助手') },
+        h('div', { className: 'pc-toolrow pc-matchrow' },
+          h('form', { className: 'pc-match pc-group', onSubmit: (event) => { event.preventDefault(); void submitMatch() } },
+            h('input', {
+              className: 'pc-input', style: { flex: '1 1 auto', minWidth: 0 }, value: nameQuery, spellCheck: false,
+              placeholder: tr('按文件名匹配，多个用逗号分隔'), 'aria-label': tr('按文件名匹配，多个用逗号分隔'),
+              onChange: (event) => { queryOverrideRef.current = null; setNameQuery(event.target.value) },
+            }),
+            h('button', { type: 'submit', className: 'pc-btn', title: tr('按文件名匹配 (Enter)'), 'aria-keyshortcuts': 'Enter' }, icon('search', 15), tr('匹配'), h('kbd', { className: 'pc-key' }, 'Enter'))),
+          h('div', { className: 'pc-group' },
+            h('button', { type: 'button', className: 'pc-btn small', title: tr('全选 (Ctrl+A)'), 'aria-keyshortcuts': 'Control+A', disabled: images.length === 0, onClick: selectAll }, tr('全选'), h('kbd', { className: 'pc-key' }, 'Ctrl+A')),
+            h('button', { type: 'button', className: 'pc-btn small', title: tr('全不选 (Esc)'), 'aria-keyshortcuts': 'Escape', disabled: selected.size === 0, onClick: clearSelection }, tr('全不选'), h('kbd', { className: 'pc-key' }, 'Esc'))),
+          h('span', { className: 'pc-count', 'aria-live': 'polite' },
+            selected.size > 0
+              ? h('strong', null, tr('已选 {count} / {total} 张', { count: selected.size, total: images.length }))
+              : tr('共 {total} 张 · 普通 {common} · RAW {raw}', { total: images.length, common: counts.common || 0, raw: counts.raw || 0 })),
+          h('div', { className: 'pc-zoom' },
+            h('button', { type: 'button', className: 'pc-icon-btn', title: tr('增加列数（缩小）') + ' · Ctrl+滚轮', 'aria-label': tr('增加列数（缩小）'), disabled: images.length === 0 || zoomIndex === 0, onClick: () => zoomAt(-1, null) }, icon('minus', 17)),
+            h('span', { className: 'pc-zoom-label', title: tr('Ctrl + 滚轮缩放 · 双击图片放大单列') }, zoomText),
+            h('button', { type: 'button', className: 'pc-icon-btn', title: tr('减少列数（放大）') + ' · Ctrl+滚轮', 'aria-label': tr('减少列数（放大）'), disabled: images.length === 0 || zoomIndex === ZOOM_LEVELS.length - 1, onClick: () => zoomAt(1, null) }, icon('plus', 17)))),
+        h('div', { className: 'pc-toolrow pc-actionrow' },
+          h('div', { className: 'pc-group pc-actiongroup' },
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('复制到筛选（新建 筛选_XX）'), onClick: () => runTransfer('copy', true) }, icon('copy', 14), tr('复制到筛选')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('移动到筛选（新建 筛选_XX）'), onClick: () => runTransfer('move', true) }, icon('move', 14), tr('移动到筛选')),
+            h('span', { className: 'pc-divider' }),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('复制到…') + ' (Ctrl+C)', 'aria-keyshortcuts': 'Control+C', onClick: () => openTarget('copy') }, tr('复制到…'), h('kbd', { className: 'pc-key' }, 'Ctrl+C')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('移动到…') + ' (Ctrl+X)', 'aria-keyshortcuts': 'Control+X', onClick: () => openTarget('move') }, tr('移动到…'), h('kbd', { className: 'pc-key' }, 'Ctrl+X')),
+            h('button', { type: 'button', className: 'pc-btn small danger', disabled: actionsDisabled, title: tr('移入回收站') + ' (Delete / Backspace)', 'aria-keyshortcuts': 'Delete Backspace', onClick: openRecycle }, icon('trash', 14), tr('移入回收站'), h('kbd', { className: 'pc-key' }, 'Del')),
+            h('span', { className: 'pc-divider' }),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('拼接缩略图') + ' (Ctrl+S)', 'aria-keyshortcuts': 'Control+S', onClick: openStitch }, icon('stitch', 14), tr('拼接缩略图'), h('kbd', { className: 'pc-key' }, 'Ctrl+S')),
+            h('button', { type: 'button', className: 'pc-btn small', disabled: actionsDisabled, title: tr('图片调整导出') + ' (Ctrl+Shift+S)', 'aria-keyshortcuts': 'Control+Shift+S', onClick: openAdjust }, icon('export', 14), tr('图片调整导出'), h('kbd', { className: 'pc-key' }, 'Ctrl+Shift+S'))))),
+      job ? h('div', { className: 'pc-jobbar', role: 'status' },
+        h('span', { className: 'pc-jobtext', title: jobText }, jobText),
+        h('div', { className: 'pc-progress' + (job.total ? '' : ' indeterminate'), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': job.total || 100, 'aria-valuenow': job.total ? job.progress : undefined },
+          h('span', { style: { width: job.total ? clamp(job.progress / Math.max(1, job.total), 0, 1) * 100 + '%' : '35%' } })),
+        h('span', { className: 'pc-jobnum' }, job.total ? job.progress + ' / ' + job.total : tr('正在处理…')),
+        h('button', { type: 'button', className: 'pc-btn small', title: tr('取消当前任务'), disabled: job.cancelling === true, onClick: cancelJob }, job.cancelling ? tr('正在取消…') : tr('取消任务'))) : null,
+      h('div', { className: 'pc-grid-wrap' },
+        h('div', { className: 'pc-grid', ref: gridRef, onScroll: onGridScroll, 'aria-label': tr('选片助手') },
+          images.length > 0 && viewport.w > 0 ? h('div', { className: 'pc-grid-inner', ref: innerRef, style: { width: metrics.contentWidth + 'px', height: metrics.contentHeight + 'px' } }, ...tiles) : null,
+          !folder && !loadingFolder ? h('div', { className: 'pc-empty' },
+            h('div', { className: 'pc-empty-mark' }, h(BrandMark, { size: 30 })),
+            h('div', { className: 'pc-empty-title' }, tr('还没有打开图片文件夹')),
+            h('div', { className: 'pc-empty-hint' }, tr('在上方粘贴或选择图片文件夹，按 Enter 开始读取。'))) : null,
+          folder && !loadingFolder && images.length === 0 ? h('div', { className: 'pc-empty' },
+            h('div', { className: 'pc-empty-title' }, tr('此文件夹没有受支持的图片')),
+            h('div', { className: 'pc-empty-hint' }, tr('支持 JPG、PNG、BMP、GIF、TIFF、WEBP 与常见 RAW 格式。'))) : null,
+          loadingFolder ? h('div', { className: 'pc-empty' }, h('span', { className: 'pc-tile-loading' }), h('div', { className: 'pc-empty-title' }, tr('正在读取文件夹…'))) : null),
+        images.length > 0 ? h('div', { className: 'pc-grid-hint' }, loadHint) : null),
+      modal && modal.type === 'settings' ? h(SettingsDialog, {
+        prefs, status, onClose: () => setModal(null),
+        onSave: (patch) => { updatePrefs(patch); setModal(null) },
+        onRefreshStatus: refreshStatus,
+      }) : null,
+      modal && modal.type === 'target' ? h(TargetFolderDialog, {
+        operation: modal.operation, files: modal.files, initial: modal.initial, sourceFolder: folderRef.current,
+        onClose: () => setModal(null), onPickDirectory: pickDirectory,
+        onStart: async (destination) => {
+          const current = modalRef.current
+          if (!current || current.type !== 'target') return false
+          const ok = await startJob('transfer', { folder: folderRef.current, files: current.files, operation: current.operation, newFolder: false, destination })
+          if (ok) updatePrefs({ lastOutputDir: destination })
+          return ok
+        },
+      }) : null,
+      modal && modal.type === 'recycle' ? h(RecycleConfirmDialog, {
+        files: modal.files, onClose: () => setModal(null),
+        onConfirm: async () => {
+          const current = modalRef.current
+          if (!current || current.type !== 'recycle') return false
+          return startJob('recycle', { folder: folderRef.current, files: current.files, confirm: true })
+        },
+      }) : null,
+      modal && modal.type === 'stitch' ? h(StitchDialog, {
+        folder: folderRef.current, files: modal.files, columns: modal.columns, prefs,
+        onClose: () => setModal(null), onPickDirectory: pickDirectory,
+        onStart: async (payload, meta) => {
+          const ok = await startJob('stitch', payload)
+          if (ok) updatePrefs({ lastOutputDir: meta.lastOutputDir })
+          return ok
+        },
+      }) : null,
+      modal && modal.type === 'batch' ? h(BatchExportDialog, {
+        folder: folderRef.current, files: modal.files, prefs,
+        onClose: () => setModal(null), onPickDirectory: pickDirectory,
+        onStart: async (payload, meta) => {
+          const ok = await startJob('batch-export', payload)
+          if (ok) updatePrefs({ lastOutputDir: meta.lastOutputDir, exportFormat: meta.format, exportMaxMB: meta.maxMB, exportLongEdge: meta.longEdge })
+          return ok
+        },
+      }) : null,
+      modal && modal.type === 'single' ? h(SingleExportDialog, {
+        folder: folderRef.current, item: modal.item, prefs,
+        onClose: () => setModal(null), onPickDirectory: pickDirectory,
+        onStart: async (payload, meta) => {
+          const ok = await startJob('single-export', payload)
+          if (ok) updatePrefs({ lastOutputDir: meta.outputDir, exportFormat: meta.format, exportMaxMB: meta.maxMB })
+          return ok
+        },
+      }) : null,
+      outcome ? h(OutcomeModal, {
+        outcome, onClose: () => setOutcome(null),
+        onOpenFolder: (target) => { void openFolder(target, { resetView: true }) },
+        onReveal: async (target) => {
+          try { await api('/reveal', { body: { folder: target } }) } catch (error) { notify(error.message || String(error), 'error') }
+        },
+      }) : null,
+      toast ? h('div', { className: 'pc-toast ' + toast.kind, role: toast.kind === 'error' ? 'alert' : 'status' }, toast.message) : null)
+    }
+
+    function apply(ctx) {
+      clientCtx = ctx
+      try {
+        const locale = ctx.locale || (typeof ctx.get === 'function' ? ctx.get('locale') : null)
+        if (locale && typeof locale.register === 'function') {
+          ctx.effect(() => locale.register(NS, { zh: ZH, en: EN }), 'photo-curator: locale')
+          currentTranslator = locale.bind(NS)
+        }
+      } catch (error) {
+        console.error('[photo-curator] locale registration failed', error)
+      }
+      ctx.effect(() => ctx.slots.inject('main', () => {
+        const removePage = ctx.slots.register({ name: 'main', key: PANEL_ID }, CuratorPage)
+        const removeIcon = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist', id: PANEL_ID, order: 55, label: () => tr('选片助手'),
+        }, SidebarMark))
+        return () => { if (removeIcon) removeIcon(); if (removePage) removePage() }
+      }), 'photo-curator: panel')
+    }
+
+    return {
+      name: 'photo-curator',
+      inject: ['slots', 'locale'],
+      apply,
+      __i18n: { EN, ZH },
+      __components: {
+        CuratorPage, Modal, Tile, SingleExportDialog, SettingsDialog,
+        TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, OutcomeModal,
+      },
+      __loader: { ImageLoadController },
+      __helpers: { wheelScrollDelta, tileMetrics, formatPercent },
+    }
+
+  }
+})

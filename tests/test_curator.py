@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""无界面图像服务的端到端自测（仅依赖临时目录，不修改用户文件）。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parents[1]
+HELPER = ROOT / "lib" / "curator.py"
+PYTHON = sys.executable
+
+
+def run_helper(command, payload, expect_ok=True):
+    proc = subprocess.run(
+        [PYTHON, str(HELPER), command],
+        input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    lines = [line for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
+    events = []
+    for line in lines:
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    result = next((event for event in reversed(events) if event.get("type") == "result"), None)
+    error = next((event for event in reversed(events) if event.get("type") == "error"), None)
+    if expect_ok:
+        if proc.returncode != 0 or result is None:
+            raise AssertionError(
+                f"{command} 失败：exit={proc.returncode} error={error} stderr={proc.stderr.decode('utf-8', 'replace')[-2000:]}"
+            )
+        return result["data"], events
+    if result is not None and proc.returncode == 0:
+        raise AssertionError(f"{command} 应当失败，却返回成功")
+    return error, events
+
+
+class CuratorHelperTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="photo-curator-test-")
+        cls.root = Path(cls.temp.name)
+        cls.src = cls.root / "source"
+        cls.src.mkdir()
+
+        # 两张不同尺寸/方向的普通图片，外加带透明的 PNG。
+        cls.jpg = cls.src / "a_red.jpg"
+        image = Image.new("RGB", (1200, 800), (220, 30, 30))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 200, 800), fill=(10, 200, 40))
+        image.save(cls.jpg, quality=92)
+
+        cls.tall = cls.src / "b_tall.png"
+        image = Image.new("RGBA", (600, 900), (20, 80, 230, 255))
+        ImageDraw.Draw(image).ellipse((100, 100, 500, 500), fill=(255, 255, 255, 255))
+        image.save(cls.tall)
+
+        cls.transparent = cls.src / "c_alpha.png"
+        image = Image.new("RGBA", (400, 200), (0, 0, 0, 0))
+        ImageDraw.Draw(image).rectangle((50, 50, 350, 150), fill=(240, 180, 20, 255))
+        image.save(cls.transparent)
+
+        cls.rotated = cls.src / "d_exif.jpg"
+        image = Image.new("RGB", (320, 160), (120, 20, 180))
+        exif = image.getexif()
+        exif[0x0112] = 6  # 顺时针 90 度
+        image.save(cls.rotated, exif=exif)
+
+        cls.raw_like = cls.src / "e_unsupported.raw"
+        cls.raw_like.write_bytes(b"not a real raw")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_probe_reports_pillow_and_rawpy(self):
+        data, _ = run_helper("probe", {})
+        self.assertTrue(data.get("pillow"))
+        self.assertIn("python", data)
+        self.assertIn("rawpy", data)
+
+    def test_thumb_jpeg_downscales_and_preserves_ratio(self):
+        out = self.root / "thumb.jpg.cache"
+        data, _ = run_helper("thumb", {"path": str(self.jpg), "out": str(out), "edge": 300})
+        self.assertEqual(data["mime"], "image/jpeg")
+        self.assertLessEqual(max(data["width"], data["height"]), 300)
+        self.assertEqual((data["width"], data["height"]), (300, 200))
+        with Image.open(out) as image:
+            self.assertEqual(image.size, (300, 200))
+
+    def test_thumb_alpha_keeps_png(self):
+        out = self.root / "thumb-alpha.cache"
+        data, _ = run_helper("thumb", {"path": str(self.transparent), "out": str(out), "edge": 200})
+        self.assertEqual(data["mime"], "image/png")
+        with Image.open(out) as image:
+            self.assertEqual(image.mode, "RGBA")
+            self.assertEqual(image.size, (200, 100))
+
+    def test_image_exif_orientation_is_applied(self):
+        out = self.root / "exif-full.cache"
+        data, _ = run_helper("image", {"path": str(self.rotated), "out": str(out), "edge": 0})
+        self.assertEqual((data["width"], data["height"]), (160, 320))
+        with Image.open(out) as image:
+            self.assertEqual(image.size, (160, 320))
+
+    def test_stitch_layout_and_footer(self):
+        out = self.root / "collage.png"
+        items = [{"path": str(p), "name": p.name} for p in (self.jpg, self.tall, self.transparent)]
+        data, events = run_helper("stitch", {"items": items, "columns": 2, "format": "PNG", "out": str(out)})
+        self.assertEqual(data["width"], 3840)
+        self.assertEqual(data["height"], 3840 + 200)
+        self.assertEqual(data["count"], 3)
+        self.assertEqual(len([e for e in events if e.get("type") == "progress"]), 3)
+        with Image.open(out) as image:
+            self.assertEqual(image.size, (3840, 4040))
+            # 图片格按行填充：第 1 行 2 张，第 2 行 1 张。
+            self.assertEqual(image.getpixel((100, 100)), (28, 28, 30))  # 缩略图居中留边
+            self.assertNotEqual(image.getpixel((480, 480))[0], 28)
+
+    def test_stitch_too_large_is_rejected(self):
+        out = self.root / "too-large.png"
+        items = [{"path": str(self.jpg), "name": self.jpg.name}] * 11
+        # columns=1：11 行每行 3840 像素高，会超过 1.5 亿像素。
+        error, _ = run_helper("stitch", {"items": items, "columns": 1, "format": "PNG", "out": str(out)}, expect_ok=False)
+        self.assertIsNotNone(error)
+        self.assertIn("过大", error["message"])
+        self.assertFalse(out.exists())
+
+    def test_batch_export_resize_and_unique_names(self):
+        out_dir = self.root / "batch"
+        items = [{"path": str(p), "name": p.name} for p in (self.jpg, self.tall, self.rotated)]
+        data, _ = run_helper("batch", {
+            "items": items, "outDir": str(out_dir), "format": "JPEG", "longEdge": 300, "maxBytes": 80000,
+        })
+        self.assertEqual(data["count"], 3)
+        self.assertEqual(data["failed"], [])
+        first = Path(data["files"][0])
+        self.assertEqual(first.name, "a_red.jpg")
+        with Image.open(first) as image:
+            self.assertEqual(max(image.size), 300)
+        self.assertLessEqual(first.stat().st_size, 80000)
+
+        # 再导出一次：不覆盖旧文件，逐个追加序号。
+        data2, _ = run_helper("batch", {
+            "items": items[:1], "outDir": str(out_dir), "format": "JPEG", "longEdge": 300,
+        })
+        self.assertEqual(Path(data2["files"][0]).name, "a_red(1).jpg")
+        self.assertTrue(Path(data2["files"][0]).is_file())
+
+    def test_batch_export_png_ignores_size_limit(self):
+        out_dir = self.root / "batch-png"
+        items = [{"path": str(self.transparent), "name": self.transparent.name}]
+        data, _ = run_helper("batch", {
+            "items": items, "outDir": str(out_dir), "format": "PNG", "longEdge": 320, "maxBytes": 1,
+        })
+        self.assertEqual(data["count"], 1)
+        with Image.open(data["files"][0]) as image:
+            self.assertEqual(image.size, (320, 160))
+
+    def test_single_identity_and_slices(self):
+        out_dir = self.root / "single"
+        args = {
+            "path": str(self.jpg), "outDir": str(out_dir), "outStem": "custom",
+            "format": "PNG", "width": 100, "height": 80,
+            "xCount": 2, "xGap": 10, "yCount": 2, "yGap": 10,
+            "center": {"x": 600, "y": 400}, "scale": 1, "angle": 0,
+            "rect": {"x": 0, "y": 0, "w": 1200, "h": 800},
+        }
+        data, _ = run_helper("single", args)
+        self.assertEqual(data["count"], 4)
+        self.assertEqual(data["failed"], [])
+        self.assertEqual((data["width"], data["height"]), (100, 80))
+        folder = Path(data["targetDir"])
+        self.assertEqual(folder.name, "a_red")
+        names = sorted(Path(p).name for p in data["files"])
+        self.assertEqual(names, ["custom_slice_0.png", "custom_slice_1.png", "custom_slice_2.png", "custom_slice_3.png"])
+        with Image.open(folder / "custom_slice_0.png") as image:
+            self.assertLessEqual(abs(image.width - 45), 1)
+            self.assertLessEqual(abs(image.height - 35), 1)
+            pixel = image.getpixel((0, 0))
+            red, green, blue = pixel[:3]
+            if len(pixel) == 4:
+                self.assertEqual(pixel[3], 255)
+            self.assertLessEqual(abs(red - 10), 3)
+            self.assertLessEqual(abs(green - 200), 3)
+            self.assertLessEqual(abs(blue - 40), 3)
+
+        # 再切一次：新文件夹追加 (1)，不覆盖已有切片。
+        data2, _ = run_helper("single", args)
+        self.assertEqual(Path(data2["targetDir"]).name, "a_red(1)")
+
+        # 不切片：直接在输出文件夹落盘，同名自动追加 (1)。
+        args2 = dict(args)
+        args2.update({"width": 120, "height": 80, "xCount": 1, "xGap": 0, "yCount": 1, "yGap": 0})
+        first, _ = run_helper("single", args2)
+        second, _ = run_helper("single", args2)
+        self.assertEqual(Path(first["files"][0]).name, "custom.png")
+        self.assertEqual(Path(second["files"][0]).name, "custom(1).png")
+
+    def test_single_missing_coverage_uses_transparent_png_and_white_jpg(self):
+        out_dir = self.root / "single-transform"
+        base = {
+            "path": str(self.jpg), "outDir": str(out_dir),
+            "width": 200, "height": 200, "xCount": 1, "xGap": 0, "yCount": 1, "yGap": 0,
+            "center": {"x": 600, "y": 400}, "scale": 0.25, "angle": 90,
+            "rect": {"x": 500, "y": 200, "w": 200, "h": 200},
+        }
+        # 旋转后原图约为 200×300，纵向只覆盖场景 y=250..550，
+        # 导出区域 y=200..400 的上半部分必有未覆盖区域。
+        png_args = dict(base, format="PNG", outStem="rot-png")
+        png_data, _ = run_helper("single", png_args)
+        self.assertEqual(png_data["count"], 1)
+        with Image.open(png_data["files"][0]) as image:
+            self.assertEqual(image.size, (200, 200))
+            self.assertEqual(image.mode, "RGBA")
+            self.assertEqual(image.getpixel((100, 2))[3], 0)  # PNG 未覆盖处透明
+            self.assertGreater(image.getpixel((100, 197))[3], 0)  # 已覆盖处保留图像
+
+        jpg_args = dict(base, format="JPG", outStem="rot-jpg")
+        jpg_data, _ = run_helper("single", jpg_args)
+        self.assertEqual(jpg_data["count"], 1)
+        with Image.open(jpg_data["files"][0]) as image:
+            self.assertEqual(image.size, (200, 200))
+            self.assertEqual(image.mode, "RGB")
+            self.assertTrue(all(channel >= 250 for channel in image.getpixel((100, 2))))  # JPG 未覆盖处白底
+            self.assertNotEqual(image.getpixel((100, 197)), (255, 255, 255))
+
+    def test_validation_errors_are_structured(self):
+        error, _ = run_helper("single", {
+            "path": str(self.jpg), "outDir": str(self.root / "bad"), "format": "PNG",
+            "width": 20, "height": 20, "xCount": 3, "xGap": 10, "yCount": 1, "yGap": 0,
+        }, expect_ok=False)
+        self.assertIsNotNone(error)
+        self.assertIn("切片间隔", error["message"])
+
+        error, _ = run_helper("thumb", {"path": str(self.root / "missing.jpg"), "out": str(self.root / "x"), "edge": 100}, expect_ok=False)
+        self.assertIsNotNone(error)
+
+    def test_unknown_command(self):
+        proc = subprocess.run(
+            [PYTHON, str(HELPER), "nope"], input=b"{}", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("error", proc.stdout.decode("utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

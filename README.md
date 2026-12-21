@@ -1,0 +1,103 @@
+# Photo Curator · 选片助手 (dsh-photo-curator)
+
+[English](#english) · [中文](#中文)
+
+---
+
+## English
+
+Photo Curator is a DeepSeek Harness plugin for browsing, sorting, copying, moving and exporting photos inside DSH. It adds a **选片助手** entry to the left sidebar and opens the workbench in the DSH main panel. No separate server, browser tab or executable is required. It is adapted from MioSleet's ImageThumbToDetailViewer; see [License](#license).
+
+### Features
+
+- **Browse:** lists supported images in the current folder only (no recursion) and shows them in a responsive thumbnail grid. Images appear as they load. Use the toolbar or Ctrl+wheel to zoom; the image under the pointer stays anchored. Ctrl+wheel changes the image scale in the single-column view. Double-click a thumbnail to zoom to one column at 58%; while still single-column, zooming in further and double-clicking again returns to the previous zoom. Zooming out to two or more columns resets that toggle. Each tile keeps its checkbox and filename visible at the bottom-left, even when the tile is partly outside the viewport.
+- **Select:** click a thumbnail to toggle it; Shift+click (or Shift+Enter / Shift+Space on a focused tile) selects a range. Match filenames or fragments separated by `,` or `，`: an exact filename match wins, otherwise a contains match; each term matches at most one image. Ctrl+A selects all and Esc clears the selection. The filename box and the selection stay in sync.
+- **Organize:** copy or move selected images into a new `筛选_XX` folder or a folder you choose. Existing files are never overwritten. Move to Recycle Bin asks for confirmation (Windows only). Operations run in the background with progress, cancellation and a result summary; target folders can be opened from the result.
+- **Export:** stitch selected images at the current column count into a wide PNG/JPG with filename labels and an attribution footer; batch export with optional long-edge scaling, JPEG size limit and output folder; or open the single-image editor to scale, rotate, pan, crop, slice, resize and export as JPG/PNG. If the source does not fully cover the export area, a confirmation appears first: uncovered areas are white for JPG and transparent for PNG.
+- **Settings:** thumbnail size, preview/full-quality parallelism, thumbnail cache, load-all-thumbnails, export defaults and environment diagnostics. Preferences are saved in the current browser, and the last folder reopens automatically.
+
+### Shortcuts
+
+| Input | Action |
+| --- | --- |
+| Mouse wheel | Scroll one preview row per notch when the viewport is taller than a tile; otherwise scroll in 45px steps |
+| Ctrl + wheel | Zoom while keeping the image under the pointer anchored |
+| Double-click a thumbnail | Zoom to one column at 58%; double-click again while still single-column to return to the previous zoom |
+| Click a thumbnail | Toggle selection |
+| Shift + click / Shift + Enter / Shift + Space | Select a range |
+| Enter in the match box | Match filenames |
+| Ctrl+A / Esc | Select all / clear selection (outside text fields; Esc also closes dialogs) |
+| Ctrl+S / Ctrl+Shift+S | Stitch thumbnails / batch or single-image export |
+| Ctrl+C / Ctrl+X | Copy / move to a chosen folder |
+| Delete / Backspace | Move to Recycle Bin (asks first) |
+
+### Requirements and installation
+
+- DSH `^0.3.0-rc.4`.
+- Python 3.10+ with Pillow; install rawpy if you need RAW support: `pip install Pillow rawpy`. If Python is not on PATH, set `pythonPath` in the plugin config or set the `PHOTO_CURATOR_PYTHON` environment variable.
+- In DSH, open **Plugins → Add plugin** and choose this folder or bundle, then open **选片助手** from the left sidebar. Enter or paste an image folder path and press Enter, or use **Choose folder…**. All image and file processing is local; nothing is uploaded.
+
+### Agent tool
+
+The plugin registers a `photo_curator` Agent tool with `status`, `list`, `match`, `transfer`, `recycle`, `stitch`, `export` and `export_single`. It uses the same backend as the workbench. `recycle` requires `confirm: true`, and write actions never overwrite existing files.
+
+### Limitations
+
+- Only images directly inside the chosen folder are listed.
+- RAW decoding depends on rawpy/libraw; some camera models may not open.
+- Recycle Bin is available on Windows only.
+- One background job runs at a time. Cancelled jobs leave already completed files in place; GIF is handled as a still image (first frame).
+
+### License
+
+Adapted from **[ImageThumbToDetailViewer / 选片助手工作台](https://github.com/miosleet/ImageThumbToDetailViewer)**, © MioSleet, under **CC BY-NC-SA 4.0**. This modified plugin remains under the same license: attribution is required, commercial use is not allowed, and derivatives must use the same license. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
+
+---
+
+## 中文
+
+选片助手是 DeepSeek Harness 内的图片选片与导出插件。它在 DSH 左侧栏增加一个「选片助手」入口，并在主面板中直接打开工作台，不需要单独启动服务、浏览器标签页或可执行程序。本插件由 MioSleet 的 ImageThumbToDetailViewer 改造而来，授权信息见[来源与许可](#来源与许可)。
+
+### 功能
+
+- **浏览：** 只列出当前文件夹内的受支持图片（不递归），以自适应缩略图网格展示；图片加载完成后逐张显示。可用工具条或 `Ctrl + 滚轮` 缩放，鼠标下的图片保持锚定；单列时 `Ctrl + 滚轮` 调整单张图片的显示大小。双击缩略图放大到单列 58%；在仍为单列时可以继续放大，再次双击回到双击前的档位；若缩小到两列及以上，则恢复记忆重置。缩略图的复选框和文件名固定在左下角，图片只露出一部分时也会留在可见区域内。
+- **选择：** 单击缩略图勾选/取消；`Shift + 单击`（或聚焦后 `Shift + Enter` / `Shift + 空格`）选择范围。文件名匹配支持用 `,` 或 `，` 分隔多个名称或片段：完整文件名优先，其次按包含匹配；每个输入项最多匹配一张图片。`Ctrl + A` 全选、`Esc` 全不选；文件名输入框和勾选结果保持同步。
+- **整理：** 把选中图片复制或移动到新的 `筛选_XX` 文件夹或指定文件夹；同名文件不会覆盖。移入回收站前会确认（仅 Windows 可用）。操作在后台进行，支持查看进度、取消任务和查看结果摘要，并可从结果中打开目标文件夹。
+- **导出：** 可按当前列数把选中图片拼接为带文件名条和署名栏的宽幅 PNG/JPG；支持批量导出（可选长边缩放、JPEG 大小上限和输出文件夹）；单图编辑器支持缩放、旋转、平移、裁切、切片、分辨率和 JPG/PNG 导出。原图未完全覆盖导出区域时会先确认；确认后 JPG 的未覆盖区域填白，PNG 的未覆盖区域透明。
+- **设置：** 可调整缩略图大小、预览/完整画质的并行加载数量、缩略图缓存、是否加载全部缩略图、默认导出选项，并可查看和重新检测图像环境。偏好保存在当前浏览器中，上次打开的文件夹会自动恢复。
+
+### 快捷键
+
+| 操作 | 功能 |
+| --- | --- |
+| 鼠标滚轮 | 可视区高于单格时每档滚动一行缩略图；否则按 45px 小幅滚动 |
+| `Ctrl + 滚轮` | 缩放网格，并保持鼠标下的图片位置 |
+| 双击缩略图 | 放大到单列 58%；在仍为单列时再次双击回到双击前的档位 |
+| 单击缩略图 | 勾选 / 取消 |
+| `Shift + 单击` / `Shift + Enter` / `Shift + 空格` | 范围选择 |
+| 文件名输入框内 Enter | 匹配文件名 |
+| `Ctrl + A` / `Esc` | 全选 / 全不选（焦点不在输入框时；Esc 也会关闭弹窗） |
+| `Ctrl + S` / `Ctrl + Shift + S` | 拼接缩略图 / 批量或单图调整导出 |
+| `Ctrl + C` / `Ctrl + X` | 复制 / 移动到指定文件夹 |
+| `Delete` / `Backspace` | 移入回收站（需确认） |
+
+### 环境要求与安装
+
+- DSH `^0.3.0-rc.4`。
+- Python 3.10+ 与 Pillow；需要处理 RAW 时安装 rawpy：`pip install Pillow rawpy`。如果 Python 不在 PATH 中，可在插件配置里设置 `pythonPath`，或设置环境变量 `PHOTO_CURATOR_PYTHON`。
+- 在 DSH 的 **Plugins → Add plugin** 中选择本目录或插件包（bundle），然后从左侧栏打开 **选片助手**。输入或粘贴图片文件夹路径后按 Enter，或点击「选择文件夹…」。所有图片和文件处理都在本机完成，不会上传。
+
+### Agent 工具
+
+插件注册了一个 `photo_curator` Agent 工具，支持 `status`、`list`、`match`、`transfer`、`recycle`、`stitch`、`export` 和 `export_single`，与工作台共用同一套后端。`recycle` 必须显式传入 `confirm: true`；所有写操作都不会覆盖已有文件。
+
+### 限制
+
+- 只列出所选文件夹直接包含的图片。
+- RAW 解码依赖 rawpy/libraw，部分相机型号可能无法读取。
+- 回收站仅 Windows 可用。
+- 同时只运行一个后台任务。取消任务时已经完成的文件会保留；GIF 按静态图处理（只使用第一帧）。
+
+### 来源与许可
+
+原作：**[选片助手工作台（ImageThumbToDetailViewer）](https://github.com/miosleet/ImageThumbToDetailViewer)**，作者 **MioSleet**，基于 **CC BY-NC-SA 4.0** 授权。本插件是对原作的修改版，继续采用同一授权：需保留署名、不得用于商业目的，修改后的作品需使用相同许可。完整许可见 [LICENSE](./LICENSE)，修改说明见 [NOTICE](./NOTICE)。
