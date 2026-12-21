@@ -46,7 +46,9 @@ Photo View and Selector is a DeepSeek Harness plugin for browsing, sorting, copy
 
 - DSH `^0.3.0-rc.4`.
 - Python 3.10+ with Pillow; install rawpy if you need RAW support: `pip install Pillow rawpy`. If Python is not on PATH, set `pythonPath` in the plugin config or set the `PHOTO_VIEW_AND_SELECTOR_PYTHON` environment variable.
+- Install from this repository in a Web profile: `dsh plugin --profile web add github:miosleet/dsh-photo-view-and-selector`. The Desktop profile is managed by the app: use **Plugins → Add plugin** to choose this folder or bundle.
 - In DSH, open **Plugins → Add plugin** and choose this folder or bundle, then open **选片助手** from the left sidebar. Enter or paste an image folder path and press Enter, or use **Choose folder…**. Image and file processing is local; only when you explicitly start **Auto select** are the submitted images sent to the DeepSeek model route configured in DSH (requires a signed-in DeepSeek account or another configured image-capable `deepseek-flash` route).
+- Runtime testing has been performed on Windows with DSH Desktop `0.3.0-rc.4`. Linux, macOS, and the DSH Web profile have not been runtime-verified yet. The plugin uses the host's Node.js, Python 3.10+ with Pillow, and optional rawpy; it has no lifecycle install scripts and does not store model credentials. File operations and image analysis are local. Only an explicitly started Auto select run sends the planned candidate images to the `deepseek-flash` model route configured in DSH.
 
 ### Agent tool
 
@@ -62,6 +64,10 @@ The plugin registers a `photo_view_and_selector` Agent tool with `status`, `list
 ### License
 
 Adapted from **[ImageThumbToDetailViewer / 选片助手工作台](https://github.com/miosleet/ImageThumbToDetailViewer)**, © MioSleet, under **CC BY-NC-SA 4.0**. This modified plugin remains under the same license: attribution is required, commercial use is not allowed, and derivatives must use the same license. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
+
+### Directory listing authorization
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 
 ---
 
@@ -107,7 +113,9 @@ Adapted from **[ImageThumbToDetailViewer / 选片助手工作台](https://github
 
 - DSH `^0.3.0-rc.4`。
 - Python 3.10+ 与 Pillow；需要处理 RAW 时安装 rawpy：`pip install Pillow rawpy`。如果 Python 不在 PATH 中，可在插件配置里设置 `pythonPath`，或设置环境变量 `PHOTO_VIEW_AND_SELECTOR_PYTHON`。
+- 在 Web Profile 中可通过本仓库安装：`dsh plugin --profile web add github:miosleet/dsh-photo-view-and-selector`。Desktop Profile 由应用管理：请在 **Plugins → Add plugin** 中选择本目录或插件包（bundle）。
 - 在 DSH 的 **Plugins → Add plugin** 中选择本目录或插件包（bundle），然后从左侧栏打开 **选片助手**。输入或粘贴图片文件夹路径后按 Enter，或点击「选择文件夹…」。图片和文件处理在本机完成；只有主动开始「自动选片」时，提交的图片才会发送给 DSH 中配置的 DeepSeek 模型路线（需要已登录的 DeepSeek 账号或其他支持图片的 `deepseek-flash` 路线）。
+- 目前已在 Windows 的 DSH Desktop `0.3.0-rc.4` 上进行运行时测试；Linux、macOS 与 DSH Web Profile 尚未完成实际运行验证。插件使用宿主提供的 Node.js、Python 3.10+ 与 Pillow，RAW 解码可选 rawpy；没有安装期生命周期脚本，不保存模型凭据。文件操作和图像分析在本机完成，只有主动开始自动选片时，才会把规划出的候选图片发送给 DSH 中配置的 `deepseek-flash` 模型路线。
 
 ### Agent 工具
 
@@ -123,3 +131,9 @@ Adapted from **[ImageThumbToDetailViewer / 选片助手工作台](https://github
 ### 来源与许可
 
 原作：**[选片助手工作台（ImageThumbToDetailViewer）](https://github.com/miosleet/ImageThumbToDetailViewer)**，作者 **MioSleet**，基于 **CC BY-NC-SA 4.0** 授权。本插件是对原作的修改版，继续采用同一授权：需保留署名、不得用于商业目的，修改后的作品需使用相同许可。完整许可见 [LICENSE](./LICENSE)，修改说明见 [NOTICE](./NOTICE)。
+
+### 目录收录授权
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库并展示插件信息。

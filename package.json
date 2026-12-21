@@ -1,11 +1,18 @@
 {
   "name": "dsh-photo-view-and-selector",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "description": "DeepSeek Harness 的选片助手：缩略图网格、按文件名选片、相似分组、DeepSeek Flash 自动选片、复制/移动/回收、缩略图拼接与图片调整导出，支持 RAW。",
   "license": "CC-BY-NC-SA-4.0",
   "author": "MioSleet",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miosleet/dsh-photo-view-and-selector.git"
+  },
+  "homepage": "https://github.com/miosleet/dsh-photo-view-and-selector#readme",
+  "bugs": {
+    "url": "https://github.com/miosleet/dsh-photo-view-and-selector/issues"
+  },
   "keywords": [
     "deepseek",
     "harness",
