@@ -1,9 +1,9 @@
-# 选片助手（dsh-photo-curator）bundle patch
+# 选片助手（dsh-photo-view-and-selector）bundle patch
 # 安装后把一个 Host 插件挂到当前 profile；配置留空即自动探测 python / py / python3。
 # 如需指定 Python：
 #   config:
 #     pythonPath: C:\path\to\python.exe
 - insert:
-    - id: photo-curator
-      name: dsh-photo-curator
+    - id: photo-view-and-selector
+      name: dsh-photo-view-and-selector
       config: {}

@@ -1,4 +1,4 @@
-# Photo Curator · 选片助手 (dsh-photo-curator)
+# Photo View and Selector · 选片助手 (dsh-photo-view-and-selector)
 
 [English](#english) · [中文](#中文)
 
@@ -6,7 +6,7 @@
 
 ## English
 
-Photo Curator is a DeepSeek Harness plugin for browsing, sorting, copying, moving and exporting photos inside DSH. It adds a **选片助手** entry to the left sidebar and opens the workbench in the DSH main panel. No separate server, browser tab or executable is required. It is adapted from MioSleet's ImageThumbToDetailViewer; see [License](#license).
+Photo View and Selector is a DeepSeek Harness plugin for browsing, sorting, copying, moving and exporting photos inside DSH. It adds a **选片助手** entry to the left sidebar and opens the workbench in the DSH main panel. No separate server, browser tab or executable is required. It is adapted from MioSleet's ImageThumbToDetailViewer; see [License](#license).
 
 ### Features
 
@@ -34,12 +34,12 @@ Photo Curator is a DeepSeek Harness plugin for browsing, sorting, copying, movin
 ### Requirements and installation
 
 - DSH `^0.3.0-rc.4`.
-- Python 3.10+ with Pillow; install rawpy if you need RAW support: `pip install Pillow rawpy`. If Python is not on PATH, set `pythonPath` in the plugin config or set the `PHOTO_CURATOR_PYTHON` environment variable.
+- Python 3.10+ with Pillow; install rawpy if you need RAW support: `pip install Pillow rawpy`. If Python is not on PATH, set `pythonPath` in the plugin config or set the `PHOTO_VIEW_AND_SELECTOR_PYTHON` environment variable.
 - In DSH, open **Plugins → Add plugin** and choose this folder or bundle, then open **选片助手** from the left sidebar. Enter or paste an image folder path and press Enter, or use **Choose folder…**. All image and file processing is local; nothing is uploaded.
 
 ### Agent tool
 
-The plugin registers a `photo_curator` Agent tool with `status`, `list`, `match`, `transfer`, `recycle`, `stitch`, `export` and `export_single`. It uses the same backend as the workbench. `recycle` requires `confirm: true`, and write actions never overwrite existing files.
+The plugin registers a `photo_view_and_selector` Agent tool with `status`, `list`, `match`, `transfer`, `recycle`, `stitch`, `export` and `export_single`. It uses the same backend as the workbench. `recycle` requires `confirm: true`, and write actions never overwrite existing files.
 
 ### Limitations
 
@@ -84,12 +84,12 @@ Adapted from **[ImageThumbToDetailViewer / 选片助手工作台](https://github
 ### 环境要求与安装
 
 - DSH `^0.3.0-rc.4`。
-- Python 3.10+ 与 Pillow；需要处理 RAW 时安装 rawpy：`pip install Pillow rawpy`。如果 Python 不在 PATH 中，可在插件配置里设置 `pythonPath`，或设置环境变量 `PHOTO_CURATOR_PYTHON`。
+- Python 3.10+ 与 Pillow；需要处理 RAW 时安装 rawpy：`pip install Pillow rawpy`。如果 Python 不在 PATH 中，可在插件配置里设置 `pythonPath`，或设置环境变量 `PHOTO_VIEW_AND_SELECTOR_PYTHON`。
 - 在 DSH 的 **Plugins → Add plugin** 中选择本目录或插件包（bundle），然后从左侧栏打开 **选片助手**。输入或粘贴图片文件夹路径后按 Enter，或点击「选择文件夹…」。所有图片和文件处理都在本机完成，不会上传。
 
 ### Agent 工具
 
-插件注册了一个 `photo_curator` Agent 工具，支持 `status`、`list`、`match`、`transfer`、`recycle`、`stitch`、`export` 和 `export_single`，与工作台共用同一套后端。`recycle` 必须显式传入 `confirm: true`；所有写操作都不会覆盖已有文件。
+插件注册了一个 `photo_view_and_selector` Agent 工具，支持 `status`、`list`、`match`、`transfer`、`recycle`、`stitch`、`export` 和 `export_single`，与工作台共用同一套后端。`recycle` 必须显式传入 `confirm: true`；所有写操作都不会覆盖已有文件。
 
 ### 限制
 

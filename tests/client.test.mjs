@@ -25,10 +25,10 @@ function loadFactory() {
 
 test('client bundle registers under package name and exposes slots/locale injection', () => {
   const { definition, fakeReact } = loadFactory()
-  assert.equal(definition.id, 'dsh-photo-curator')
+  assert.equal(definition.id, 'dsh-photo-view-and-selector')
   assert.equal(typeof definition.factory, 'function')
   const exports = definition.factory(() => fakeReact)
-  assert.equal(exports.name, 'photo-curator')
+  assert.equal(exports.name, 'photo-view-and-selector')
   assert.deepEqual(exports.inject, ['slots', 'locale'])
   assert.equal(typeof exports.apply, 'function')
   assert.ok(exports.__i18n)

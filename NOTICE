@@ -1,4 +1,4 @@
-dsh-photo-curator — 选片助手 DSH 插件
+dsh-photo-view-and-selector — 选片助手 DSH 插件
 
 Original work:
   ImageThumbToDetailViewer / 选片助手工作台
@@ -17,7 +17,7 @@ Modifications:
     in Node.js for DeepSeek Harness Host integration.
   - Added a DSH Client module that opens the workbench directly in the DSH main panel
     through slots, with Chinese/English UI strings and DSH theme tokens.
-  - Added Host HTTP API, the photo_curator agent tool, plugin metadata, tests and docs.
+  - Added Host HTTP API, the photo_view_and_selector agent tool, plugin metadata, tests and docs.
   - Reused the original project's Icon.jpg as the plugin icon, resized to 256x256.
   - Preserved the original footer credit text in stitched contact sheets.
 

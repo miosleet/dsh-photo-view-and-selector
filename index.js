@@ -1,9 +1,9 @@
 // 选片助手（DeepSeek Harness 插件）宿主半边。
-// 注册 Web 工作台 API 与 agent 工具 photo_curator；图像操作由 lib/service.js 统一提供。
+// 注册 Web 工作台 API 与 agent 工具 photo_view_and_selector；图像操作由 lib/service.js 统一提供。
 
-import { createCuratorService, API_PREFIX } from './lib/service.js'
+import { createViewAndSelectorService, API_PREFIX } from './lib/service.js'
 
-export const name = 'photo-curator'
+export const name = 'photo-view-and-selector'
 export const inject = ['tools', 'webServer']
 
 const TOOL_OUTPUT_SCHEMA = {
@@ -108,7 +108,7 @@ function failureList(failed, limit = 12) {
   return '\n失败：\n' + lines.join('\n')
 }
 
-export function createCuratorTool(service) {
+export function createViewAndSelectorTool(service) {
   const actions = new Set(['status', 'list', 'match', 'transfer', 'recycle', 'stitch', 'export', 'export_single'])
 
   async function waitResult(job, signal) {
@@ -131,7 +131,7 @@ export function createCuratorTool(service) {
   }
 
   return {
-    name: 'photo_curator',
+    name: 'photo_view_and_selector',
     description:
       '选片助手：在本机浏览图片文件夹（支持普通图片与 RAW）、按文件名匹配、把选中的图片复制/移动到新建的 筛选_XX 或指定文件夹、移入回收站、拼接缩略图，以及批量或单张调整导出。' +
       '写操作不会覆盖同名文件（自动跳过或追加序号）。移入回收站必须显式传 confirm:true；执行前确认用户已同意。' +
@@ -261,7 +261,7 @@ export function createCuratorTool(service) {
 
 export function apply(ctx, config = {}) {
   const pythonPath = config && typeof config.pythonPath === 'string' ? config.pythonPath : ''
-  const service = createCuratorService({ pythonPath, logger: console })
+  const service = createViewAndSelectorService({ pythonPath, logger: console })
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
@@ -284,9 +284,9 @@ export function apply(ctx, config = {}) {
         }
       })
     },
-  }), 'photo-curator: API')
+  }), 'photo-view-and-selector: API')
 
-  ctx.effect(() => ctx.tools.register(createCuratorTool(service)), 'photo-curator: agent tool')
+  ctx.effect(() => ctx.tools.register(createViewAndSelectorTool(service)), 'photo-view-and-selector: agent tool')
 
   ctx.effect(() => () => {
     for (const job of service.jobs.values()) {
@@ -295,5 +295,5 @@ export function apply(ctx, config = {}) {
       }
     }
     service.jobs.clear()
-  }, 'photo-curator: cancel jobs on unload')
+  }, 'photo-view-and-selector: cancel jobs on unload')
 }

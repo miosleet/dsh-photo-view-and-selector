@@ -1,14 +1,14 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-photo-curator',
+  id: 'dsh-photo-view-and-selector',
   factory(require) {
     const React = require('react')
     const h = React.createElement
     const { useState, useEffect, useRef, useMemo, useLayoutEffect, useCallback } = React
 
-    const NS = 'photoCurator'
-    const PANEL_ID = 'photo-curator'
-    const API_PREFIX = '/photo-curator/api'
-    const PREFS_KEY = 'dsh-photo-curator:prefs:v1'
+    const NS = 'photoViewAndSelector'
+    const PANEL_ID = 'photo-view-and-selector'
+    const API_PREFIX = '/photo-view-and-selector/api'
+    const PREFS_KEY = 'dsh-photo-view-and-selector:prefs:v1'
     const MIN_COLUMNS = 10
     const WHEEL_FIXED_STEP = 45
     const ZOOM_LEVELS = [0.10, 0.12, 0.145, 0.175, 0.21, 0.255, 0.31, 0.47, 0.58, 0.82, 1.00, 1.25, 1.55, 1.90, 2.40, 3.00, 4.00]
@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
     // 浏览器端文案以中文原文为 key；en 提供英文，zh 直接从 en 的 key 生成。
     // 未列入 EN 的 key 会原样显示中文，仍然可读。
     const EN = {
-      '选片助手': 'Photo Curator',
+      '选片助手': 'Photo View and Selector',
       '浏览、勾选、整理与导出，一个工作台完成。': 'Browse, pick, organize, and export in one workbench.',
       '图片文件夹路径': 'Image folder path',
       '例如 D:\\Photos\\旅行 或 /home/me/photos': 'e.g. D:\\Photos\\trip or /home/me/photos',
@@ -154,7 +154,7 @@ window.__ModuleLoader__.load({
       '目标文件夹不能与当前文件夹相同。': 'The destination cannot be the current folder.',
       // recycle
       '确定将选中的 {count} 个文件移入系统回收站吗？': 'Move the {count} selected files to the system Recycle Bin?',
-      '可在系统回收站中恢复；DSH 选片助手不会永久删除它们。': 'You can restore them from the Recycle Bin; Photo Curator does not permanently delete them.',
+      '可在系统回收站中恢复；DSH 选片助手不会永久删除它们。': 'You can restore them from the Recycle Bin; Photo View and Selector does not permanently delete them.',
       // stitch
       '将把 {count} 张选中图片按当前网格的 {cols} 列拼接，总宽 3840px，并在底部保留原作署名。': 'Stitches {count} selected images into {cols} columns at 3840px wide, keeping the original credit line at the bottom.',
       '预计尺寸：{w} × {h} 像素': 'Estimated size: {w} × {h} px',
@@ -220,7 +220,7 @@ window.__ModuleLoader__.load({
       '跳过 {count} 个同名文件（未覆盖）：': 'Skipped {count} name conflicts (not overwritten):',
       '失败 {count} 个：': 'Failed: {count}',
       '在文件管理器中打开': 'Open in file manager',
-      '在选片助手中打开': 'Open in Photo Curator',
+      '在选片助手中打开': 'Open in Photo View and Selector',
       '输出文件：{path}': 'Output file: {path}',
       '已有 {count} 项未显示。': '{count} more not shown.',
       '文件列表': 'Files',
@@ -286,7 +286,7 @@ window.__ModuleLoader__.load({
       if (body !== undefined) {
         options.method = 'POST'
         options.headers['content-type'] = 'application/json'
-        options.headers['x-photo-curator'] = '1'
+        options.headers['x-photo-view-and-selector'] = '1'
         options.body = JSON.stringify(body)
       }
       const response = await fetch(API_PREFIX + sub, options)
@@ -1895,7 +1895,7 @@ window.__ModuleLoader__.load({
       }, [])
     }
 
-    function CuratorPage() {
+    function ViewAndSelectorPage() {
       useLocaleTick()
       const initialPrefs = useMemo(() => readPrefs(), [])
       const [prefs, setPrefs] = useState(initialPrefs)
@@ -2781,28 +2781,28 @@ window.__ModuleLoader__.load({
       try {
         const locale = ctx.locale || (typeof ctx.get === 'function' ? ctx.get('locale') : null)
         if (locale && typeof locale.register === 'function') {
-          ctx.effect(() => locale.register(NS, { zh: ZH, en: EN }), 'photo-curator: locale')
+          ctx.effect(() => locale.register(NS, { zh: ZH, en: EN }), 'photo-view-and-selector: locale')
           currentTranslator = locale.bind(NS)
         }
       } catch (error) {
-        console.error('[photo-curator] locale registration failed', error)
+        console.error('[photo-view-and-selector] locale registration failed', error)
       }
       ctx.effect(() => ctx.slots.inject('main', () => {
-        const removePage = ctx.slots.register({ name: 'main', key: PANEL_ID }, CuratorPage)
+        const removePage = ctx.slots.register({ name: 'main', key: PANEL_ID }, ViewAndSelectorPage)
         const removeIcon = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: PANEL_ID, order: 55, label: () => tr('选片助手'),
         }, SidebarMark))
         return () => { if (removeIcon) removeIcon(); if (removePage) removePage() }
-      }), 'photo-curator: panel')
+      }), 'photo-view-and-selector: panel')
     }
 
     return {
-      name: 'photo-curator',
+      name: 'photo-view-and-selector',
       inject: ['slots', 'locale'],
       apply,
       __i18n: { EN, ZH },
       __components: {
-        CuratorPage, Modal, Tile, SingleExportDialog, SettingsDialog,
+        ViewAndSelectorPage, Modal, Tile, SingleExportDialog, SettingsDialog,
         TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, OutcomeModal,
       },
       __loader: { ImageLoadController },

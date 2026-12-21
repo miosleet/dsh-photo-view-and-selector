@@ -5,12 +5,12 @@ import http from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { CuratorService, API_PREFIX, MUTATION_HEADER } from '../lib/service.js'
+import { ViewAndSelectorService, API_PREFIX, MUTATION_HEADER } from '../lib/service.js'
 
 const hooks = (signal = new AbortController().signal) => ({ signal, progress() {} })
 
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'photo-curator-node-'))
+  const root = await mkdtemp(path.join(os.tmpdir(), 'photo-view-and-selector-node-'))
   const folder = path.join(root, 'source')
   await mkdir(folder)
   await writeFile(path.join(folder, 'B.JPG'), 'bbb')
@@ -23,7 +23,7 @@ async function fixture() {
 test('listFolder filters, sorts and counts supported images', async () => {
   const { root, folder } = await fixture()
   try {
-    const service = new CuratorService()
+    const service = new ViewAndSelectorService()
     const listing = await service.listFolder(folder)
     assert.equal(listing.total, 2)
     assert.deepEqual(listing.images.map((item) => item.name), ['a.png', 'B.JPG'])
@@ -41,7 +41,7 @@ test('matchNames mirrors legacy full-name-first, contains fallback, comma splitt
     await writeFile(path.join(folder, 'x.jpg'), 'x')
     await writeFile(path.join(folder, 'dup1.jpg'), 'x')
     await writeFile(path.join(folder, 'dup2.jpg'), 'x')
-    const service = new CuratorService()
+    const service = new ViewAndSelectorService()
     const result = await service.matchNames(folder, 'mycat.png, cat，dup,dup,missing,x')
     assert.deepEqual(result.tokens, ['mycat.png', 'cat', 'dup', 'dup', 'missing', 'x'])
     assert.deepEqual(result.matched, ['mycat.png', 'bigcat.jpg', 'dup1.jpg', 'dup2.jpg', 'x.jpg'])
@@ -55,7 +55,7 @@ test('matchNames mirrors legacy full-name-first, contains fallback, comma splitt
 test('copy to new filter folders allocates the smallest free number and keeps source intact', async () => {
   const { root, folder } = await fixture()
   try {
-    const service = new CuratorService()
+    const service = new ViewAndSelectorService()
     const first = await service.runTransfer({ folder, files: ['a.png', 'B.JPG'], operation: 'copy', newFolder: true }, hooks())
     assert.equal(first.targetDir, path.join(folder, '筛选_01'))
     assert.equal(first.succeeded, 2)
@@ -75,7 +75,7 @@ test('copy to new filter folders allocates the smallest free number and keeps so
 test('copy to destination never overwrites existing files and move removes source', async () => {
   const { root, folder } = await fixture()
   try {
-    const service = new CuratorService()
+    const service = new ViewAndSelectorService()
     const dest = path.join(root, 'dest')
     await mkdir(dest)
     await writeFile(path.join(dest, 'a.png'), 'existing-target')
@@ -102,7 +102,7 @@ test('copy to destination never overwrites existing files and move removes sourc
 test('path and selection validation reject traversal, missing files and unsupported extensions', async () => {
   const { root, folder } = await fixture()
   try {
-    const service = new CuratorService()
+    const service = new ViewAndSelectorService()
     await assert.rejects(() => service.validateFiles(folder, ['../B.JPG']), /文件名无效/)
     await assert.rejects(() => service.validateFiles(folder, ['c.txt']), /不支持的图片格式/)
     await assert.rejects(() => service.validateFiles(folder, ['missing.jpg']), /不存在/)
@@ -114,7 +114,7 @@ test('path and selection validation reject traversal, missing files and unsuppor
 test('background jobs run and expose progress/result', async () => {
   const { root, folder } = await fixture()
   try {
-    const service = new CuratorService()
+    const service = new ViewAndSelectorService()
     const job = service.startTransferJob({ folder, files: ['a.png', 'B.JPG'], operation: 'copy', newFolder: true })
     assert.equal(service.getJob(job.id).status, 'running')
     const done = await service.waitForJob(job.id)
@@ -129,7 +129,7 @@ test('background jobs run and expose progress/result', async () => {
 test('server enforces one running job at a time and releases the lock after settlement', async () => {
   const { root, folder } = await fixture()
   try {
-    const service = new CuratorService()
+    const service = new ViewAndSelectorService()
     const first = service.startTransferJob({ folder, files: ['a.png'], operation: 'copy', newFolder: true })
     assert.throws(
       () => service.startTransferJob({ folder, files: ['B.JPG'], operation: 'copy', newFolder: true }),
@@ -144,7 +144,7 @@ test('server enforces one running job at a time and releases the lock after sett
 })
 
 test('cancel waits for the runner to settle and keeps its partial result', async () => {
-  const service = new CuratorService()
+  const service = new ViewAndSelectorService()
   const job = service.createJob({
     type: 'transfer', title: 'partial', total: 2,
     async runner({ progress, signal }) {
@@ -172,7 +172,7 @@ test('cancel waits for the runner to settle and keeps its partial result', async
 
 test('HTTP API enforces same-origin mutation guard and serves jobs', async () => {
   const { root, folder } = await fixture()
-  const service = new CuratorService()
+  const service = new ViewAndSelectorService()
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url, 'http://127.0.0.1').pathname
     void service.handleApi(req, res, pathname)

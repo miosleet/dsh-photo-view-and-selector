@@ -7,7 +7,7 @@
 中的图像读取、拼接与调整导出逻辑改造而来，去掉了 PySide6 依赖，只保留
 Pillow（必需）与 rawpy（读取 RAW 时可选）。
 
-协议：node 宿主进程以 `python curator.py <command>` 启动，向 stdin 写入
+协议：node 宿主进程以 `python view_and_selector.py <command>` 启动，向 stdin 写入
 一个 JSON 对象，并从 stdout 逐行读取 NDJSON：
   {"type":"progress","current":1,"total":10,"message":"..."}
   {"type":"result","data":{...}}

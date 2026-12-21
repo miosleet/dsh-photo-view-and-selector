@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = ROOT / "lib" / "curator.py"
+HELPER = ROOT / "lib" / "view_and_selector.py"
 PYTHON = sys.executable
 
 
@@ -46,10 +46,10 @@ def run_helper(command, payload, expect_ok=True):
     return error, events
 
 
-class CuratorHelperTests(unittest.TestCase):
+class ViewAndSelectorHelperTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory(prefix="photo-curator-test-")
+        cls.temp = tempfile.TemporaryDirectory(prefix="photo-view-and-selector-test-")
         cls.root = Path(cls.temp.name)
         cls.src = cls.root / "source"
         cls.src.mkdir()
