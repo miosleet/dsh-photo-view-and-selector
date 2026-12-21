@@ -744,3 +744,9 @@ test('loading the saved AI selection restores AiSelectPhoto into the workbench s
   assert.match(source, /const savedAiSelection = data\.grouping && Array\.isArray\(data\.grouping\.AiSelectPhoto\)/)
   assert.match(source, /applyAiSelection\(result\.selected\)/)
 })
+
+test('copy and move to new filter actions advertise the current-folder-prefixed destination', () => {
+  assert.match(source, /tr\('复制到新筛选（新建 当前文件夹名_筛选_XX 文件夹）'\)/)
+  assert.match(source, /tr\('移动到新筛选（新建 当前文件夹名_筛选_XX 文件夹）'\)/)
+  assert.doesNotMatch(source, /新建 筛选_XX/)
+})

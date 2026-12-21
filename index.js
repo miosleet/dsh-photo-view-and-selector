@@ -35,8 +35,8 @@ const TOOL_PARAMETERS = {
     file: { type: 'string', description: 'export_single 使用的单个图片文件名。' },
     query: { type: 'string', description: 'match：以英文逗号或中文逗号分隔的文件名或片段。完整文件名优先，其次按包含匹配；每个片段最多匹配一张。' },
     operation: { type: 'string', enum: ['copy', 'move'], description: 'transfer：copy 复制（默认）或 move 移动。' },
-    destination: { type: 'string', description: 'transfer：目标文件夹。省略时在源文件夹内新建编号最小的 筛选_XX。同名文件会被跳过，绝不覆盖。' },
-    newFolder: { type: 'boolean', description: 'transfer：为 true 时即使给了 destination 也新建 筛选_XX；省略时仅在未给 destination 时新建。' },
+    destination: { type: 'string', description: 'transfer：目标文件夹。省略时在源文件夹内新建编号最小的 <当前文件夹名>_筛选_XX，例如 张三_筛选_01。同名文件会被跳过，绝不覆盖。' },
+    newFolder: { type: 'boolean', description: 'transfer：为 true 时即使给了 destination 也新建 <当前文件夹名>_筛选_XX；省略时仅在未给 destination 时新建。' },
     outputDir: { type: 'string', description: '导出输出文件夹；省略时使用源文件夹。' },
     outputName: { type: 'string', description: 'stitch 的输出文件名（不含后缀）；export_single 的输出文件名（不含后缀）。同名时自动追加序号。' },
     format: { type: 'string', enum: ['jpg', 'png'], description: '导出格式，默认 jpg（stitch 默认 png）。' },
@@ -134,7 +134,7 @@ export function createViewAndSelectorTool(service) {
   return {
     name: 'photo_view_and_selector',
     description:
-      '选片助手：在本机浏览图片文件夹（支持普通图片与 RAW）、按文件名匹配、把选中的图片复制/移动到新建的 筛选_XX 或指定文件夹、移入回收站、拼接缩略图，以及批量或单张调整导出。' +
+      '选片助手：在本机浏览图片文件夹（支持普通图片与 RAW）、按文件名匹配、把选中的图片复制/移动到新建的 <当前文件夹名>_筛选_XX 或指定文件夹、移入回收站、拼接缩略图，以及批量或单张调整导出。' +
       '写操作不会覆盖同名文件（自动跳过或追加序号）。移入回收站必须显式传 confirm:true；执行前确认用户已同意。' +
       '网页工作台与它共用同一套实现，适合让用户在 DSH 左侧「选片助手」里直观选片，或由你根据文件名批量整理。' +
       '网页工作台还支持调用 DeepSeek Flash 自动选片。',

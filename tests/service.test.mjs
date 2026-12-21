@@ -60,18 +60,42 @@ test('copy to new filter folders allocates the smallest free number and keeps so
   try {
     const service = new ViewAndSelectorService()
     const first = await service.runTransfer({ folder, files: ['a.png', 'B.JPG'], operation: 'copy', newFolder: true }, hooks())
-    assert.equal(first.targetDir, path.join(folder, '筛选_01'))
+    assert.equal(first.targetDir, path.join(folder, 'source_筛选_01'))
     assert.equal(first.succeeded, 2)
     assert.deepEqual(first.skipped, [])
     assert.equal(await readFile(path.join(first.targetDir, 'a.png'), 'utf8'), 'aaa')
     assert.equal(await readFile(path.join(folder, 'a.png'), 'utf8'), 'aaa')
 
-    await mkdir(path.join(folder, '筛选_02'))
+    await mkdir(path.join(folder, 'source_筛选_02'))
     const third = await service.runTransfer({ folder, files: ['a.png'], operation: 'copy', newFolder: true }, hooks())
-    assert.equal(third.targetDir, path.join(folder, '筛选_03'))
+    assert.equal(third.targetDir, path.join(folder, 'source_筛选_03'))
     const still = await service.runTransfer({ folder, files: ['a.png'], operation: 'copy', newFolder: false, destination: third.targetDir }, hooks())
     assert.equal(still.succeeded, 0)
     assert.deepEqual(still.skipped, ['a.png'])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('new filter folders are prefixed with the current folder name for both copy and move', async () => {
+  const { root } = await fixture()
+  try {
+    const namedFolder = path.join(root, '张三')
+    await mkdir(namedFolder)
+    await mkdir(path.join(namedFolder, '筛选_01'))
+    await writeFile(path.join(namedFolder, 'a.png'), 'aaa')
+    await writeFile(path.join(namedFolder, 'b.png'), 'bbb')
+    const service = new ViewAndSelectorService()
+    assert.equal(path.basename(await service.suggestFilterFolder(namedFolder)), '张三_筛选_01')
+
+    const copied = await service.runTransfer({ folder: namedFolder, files: ['a.png'], operation: 'copy', newFolder: true }, hooks())
+    assert.equal(path.basename(copied.targetDir), '张三_筛选_01')
+    assert.equal(await readFile(path.join(namedFolder, '张三_筛选_01', 'a.png'), 'utf8'), 'aaa')
+    assert.equal(await readFile(path.join(namedFolder, 'a.png'), 'utf8'), 'aaa')
+
+    const moved = await service.runTransfer({ folder: namedFolder, files: ['b.png'], operation: 'move', newFolder: true }, hooks())
+    assert.equal(path.basename(moved.targetDir), '张三_筛选_02')
+    assert.equal(await readFile(path.join(namedFolder, '张三_筛选_02', 'b.png'), 'utf8'), 'bbb')
+    await assert.rejects(() => stat(path.join(namedFolder, 'b.png')), { code: 'ENOENT' })
+    assert.equal(path.basename(await service.suggestFilterFolder(namedFolder)), '张三_筛选_03')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -125,7 +149,7 @@ test('background jobs run and expose progress/result', async () => {
     assert.equal(done.progress, 2)
     assert.equal(done.total, 2)
     assert.equal(done.result.succeeded, 2)
-    assert.ok(await readFile(path.join(folder, '筛选_01', 'a.png'), 'utf8'))
+    assert.ok(await readFile(path.join(folder, 'source_筛选_01', 'a.png'), 'utf8'))
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
