@@ -307,4 +307,13 @@ test('grouped grid layout adds headers and gaps, maps names to tiles, and keeps 
   assert.equal(partial.sections[1].ungrouped, true)
   assert.equal(partial.sections[1].groupIndex, null)
   assert.deepEqual(partial.sections[1].indexes, [1, 3, 4, 5])
+
+  const perGroup = helpers.buildGridLayout(0, 1000, images, groups, 3, null, 1)
+  assert.equal(perGroup.sections[0].rows, 1)
+  assert.equal(perGroup.positions[0].left, 0, 'the non-anchor group keeps its original columns')
+  assert.equal(perGroup.positions[1].left, 300, 'only the anchor group receives the placeholder slots')
+  assert.equal(perGroup.positions[3].left, 500)
+  assert.equal(helpers.layoutHitTest(perGroup, 5, 40).index, 0)
+  assert.equal(helpers.layoutHitTest(perGroup, 5, 180), null)
+  assert.equal(helpers.layoutHitTest(perGroup, 305, 180).index, 1)
 })

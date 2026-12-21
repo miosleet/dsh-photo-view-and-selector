@@ -433,8 +433,8 @@ window.__ModuleLoader__.load({
     const GROUP_GAP = 12
 
     // 无分组时等同于原来的扁平网格；有分组时每组前加一条组头，后续图片从下一行开始。
-    // 用于多列缩放锚定的 placeholder 会在每个组开头都预留同样的空槽位。
-    function buildGridLayout(index, viewportW, images, groups, placeholder = 0, singleOffset = null) {
+    // 用于多列缩放锚定的 placeholder 只作用于鼠标下的图片所在组（分组视图）或整张扁平网格。
+    function buildGridLayout(index, viewportW, images, groups, placeholder = 0, singleOffset = null, placeholderSection = 0) {
       const count = images.length
       const base = tileMetrics(index, viewportW, count, 0, singleOffset)
       const grouped = Array.isArray(groups) && groups.length > 0 && count > 0
@@ -469,17 +469,20 @@ window.__ModuleLoader__.load({
       let cursor = 0
       normalized.forEach((entry, sectionIndex) => {
         const indexes = entry.indexes
+        const activePlaceholder = grouped
+          ? (sectionIndex === placeholderSection ? placeholder : 0)
+          : placeholder
         const headerTop = grouped ? cursor : null
         if (grouped) cursor += GROUP_HEADER_HEIGHT
         const tileTop = cursor
-        const rows = indexes.length > 0 ? Math.ceil((placeholder + indexes.length) / base.cols) : 0
+        const rows = indexes.length > 0 ? Math.ceil((activePlaceholder + indexes.length) / base.cols) : 0
         const section = {
           indexes, headerTop, tileTop, rows, height: (grouped ? GROUP_HEADER_HEIGHT : 0) + rows * base.tile,
           ungrouped: entry.ungrouped === true, groupIndex: entry.groupIndex,
         }
         sections.push(section)
         for (let localIndex = 0; localIndex < indexes.length; localIndex += 1) {
-          const slot = placeholder + localIndex
+          const slot = activePlaceholder + localIndex
           const row = Math.floor(slot / base.cols)
           const col = slot % base.cols
           positions[indexes[localIndex]] = {
@@ -493,7 +496,7 @@ window.__ModuleLoader__.load({
       return {
         cols: base.cols, tile: base.tile, offsetX: base.offsetX, contentWidth: base.contentWidth, z: base.z,
         contentHeight: Math.max(0, cursor - (grouped && normalized.length > 0 ? GROUP_GAP : 0)),
-        sections, positions, grouped, placeholder,
+        sections, positions, grouped, placeholder, placeholderSection,
       }
     }
 
@@ -503,10 +506,13 @@ window.__ModuleLoader__.load({
       for (let sectionIndex = 0; sectionIndex < layout.sections.length; sectionIndex += 1) {
         const section = layout.sections[sectionIndex]
         if (!section.rows) continue
+        const activePlaceholder = layout.grouped
+          ? (sectionIndex === layout.placeholderSection ? layout.placeholder : 0)
+          : layout.placeholder
         const relativeY = contentY - section.tileTop
         if (relativeY < 0 || relativeY >= section.rows * layout.tile) continue
         const row = Math.floor(relativeY / layout.tile)
-        const localIndex = row * layout.cols + col - layout.placeholder
+        const localIndex = row * layout.cols + col - activePlaceholder
         if (localIndex < 0 || localIndex >= section.indexes.length) return null
         return { index: section.indexes[localIndex], sectionIndex, section, row, col, localIndex }
       }
@@ -520,6 +526,9 @@ window.__ModuleLoader__.load({
       for (let sectionIndex = 0; sectionIndex < layout.sections.length; sectionIndex += 1) {
         const section = layout.sections[sectionIndex]
         if (!section.rows) continue
+        const activePlaceholder = layout.grouped
+          ? (sectionIndex === layout.placeholderSection ? layout.placeholder : 0)
+          : layout.placeholder
         const sectionTop = section.tileTop
         const sectionBottom = sectionTop + section.rows * layout.tile
         if (sectionBottom <= top || sectionTop >= bottom) continue
@@ -527,7 +536,7 @@ window.__ModuleLoader__.load({
         const rowEnd = Math.min(section.rows, Math.ceil((bottom - sectionTop) / layout.tile))
         for (let row = rowStart; row < rowEnd; row += 1) {
           for (let col = 0; col < layout.cols; col += 1) {
-            const localIndex = row * layout.cols + col - layout.placeholder
+            const localIndex = row * layout.cols + col - activePlaceholder
             if (localIndex < 0 || localIndex >= section.indexes.length) continue
             result.push({
               index: section.indexes[localIndex], sectionIndex, row, col,
@@ -2199,6 +2208,9 @@ window.__ModuleLoader__.load({
       const [placeholder, setPlaceholder] = useState(0)
       const placeholderRef = useRef(0)
       placeholderRef.current = placeholder
+      const [placeholderSection, setPlaceholderSection] = useState(0)
+      const placeholderSectionRef = useRef(0)
+      placeholderSectionRef.current = placeholderSection
       const [singleOffsetX, setSingleOffsetX] = useState(null)
       const singleOffsetRef = useRef(null)
       singleOffsetRef.current = singleOffsetX
@@ -2282,6 +2294,8 @@ window.__ModuleLoader__.load({
           setGroupAssignMode(false)
           placeholderRef.current = 0
           setPlaceholder(0)
+          placeholderSectionRef.current = 0
+          setPlaceholderSection(0)
           setSingleOffsetX(null)
           doubleClickBaseRef.current = null
           setFolder(data.folder)
@@ -2345,6 +2359,8 @@ window.__ModuleLoader__.load({
           setGroupAssignMode(false)
           placeholderRef.current = 0
           setPlaceholder(0)
+          placeholderSectionRef.current = 0
+          setPlaceholderSection(0)
           setSingleOffsetX(null)
           doubleClickBaseRef.current = null
           setFolder(data.folder)
@@ -2529,6 +2545,8 @@ window.__ModuleLoader__.load({
         pendingZoomRef.current = null
         placeholderRef.current = 0
         setPlaceholder(0)
+        placeholderSectionRef.current = 0
+        setPlaceholderSection(0)
         singleOffsetRef.current = null
         setSingleOffsetX(null)
         doubleClickBaseRef.current = null
@@ -2779,7 +2797,7 @@ window.__ModuleLoader__.load({
       useLayoutEffect(() => {
         const el = gridRef.current
         if (!el) return
-        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, placeholder, singleOffsetX)
+        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, placeholder, singleOffsetX, placeholderSection)
         const maxTop = Math.max(0, layout.contentHeight - el.clientHeight)
         const maxLeft = Math.max(0, layout.contentWidth - el.clientWidth)
         const top = Math.min(el.scrollTop, maxTop)
@@ -2788,7 +2806,7 @@ window.__ModuleLoader__.load({
         if (el.scrollLeft !== left) el.scrollLeft = left
         scrollTopRef.current = top
         setViewport((prev) => (prev.scrollTop === top && prev.scrollLeft === left ? prev : { ...prev, scrollTop: top, scrollLeft: left }))
-      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups, groupsVisible])
+      }, [images, zoomIndex, placeholder, placeholderSection, singleOffsetX, viewport.w, viewport.h, similarGroups, groupsVisible])
 
       useLayoutEffect(() => {
         const pending = pendingGroupFocusRef.current
@@ -2799,7 +2817,7 @@ window.__ModuleLoader__.load({
         if (images.length === 0) return
         let targetTop = 0
         if (pending.name) {
-          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, placeholder, singleOffsetX)
+          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, placeholder, singleOffsetX, placeholderSection)
           const targetIndex = images.findIndex((item) => item.name === pending.name)
           const position = targetIndex >= 0 ? layout.positions[targetIndex] : null
           if (position) targetTop = Math.max(0, position.top - 8)
@@ -2808,7 +2826,7 @@ window.__ModuleLoader__.load({
         el.scrollTop = targetTop
         scrollTopRef.current = el.scrollTop
         setViewport((prev) => (prev.scrollTop === el.scrollTop ? prev : { ...prev, scrollTop: el.scrollTop }))
-      }, [images, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, similarGroups, groupsVisible])
+      }, [images, zoomIndex, placeholder, placeholderSection, singleOffsetX, viewport.w, viewport.h, similarGroups, groupsVisible])
 
       const zoomToIndex = useCallback((targetIndex, anchor) => {
         const el = gridRef.current
@@ -2819,7 +2837,7 @@ window.__ModuleLoader__.load({
         const point = anchor ? { x: anchor.x - bounds.left, y: anchor.y - bounds.top } : { x: el.clientWidth / 2, y: el.clientHeight / 2 }
         const mouse = { x: clamp(point.x, 0, el.clientWidth), y: clamp(point.y, 0, el.clientHeight) }
         const oldPlaceholder = placeholderRef.current
-        const oldLayout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroupsRef.current, oldPlaceholder, singleOffsetRef.current)
+        const oldLayout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroupsRef.current, oldPlaceholder, singleOffsetRef.current, placeholderSectionRef.current)
         const oldTile = Math.max(1, oldLayout.tile)
         const innerLeft = innerOffsetRef.current.left
         const innerTop = innerOffsetRef.current.top
@@ -2833,11 +2851,13 @@ window.__ModuleLoader__.load({
         let targetTop = 0
         let targetLeft = 0
         let nextSingleOffset = null
+        let newPlaceholderSection = 0
         if (hit) {
           const offsetRatio = clamp((contentY - hit.section.tileTop - hit.row * oldTile) / oldTile, 0, 1)
           if (newCols === 1) {
             // 单列：把锚点图片所在行对齐到鼠标纵坐标；水平方向保持鼠标在图片内的相对位置。
             newPlaceholder = 0
+            newPlaceholderSection = hit.sectionIndex
             const oldRelativeX = clamp(contentX - oldLayout.offsetX - hit.col * oldTile, 0, oldTile)
             const scaledRelativeX = oldRelativeX * (newTile / oldTile)
             if (newTile <= el.clientWidth) {
@@ -2848,13 +2868,14 @@ window.__ModuleLoader__.load({
               targetLeft = innerLeft + scaledRelativeX - mouse.x
             }
           } else {
-            // 多列：在图片列表最前端补 0..newCols-1 个空占位格，把锚点图片推到鼠标所在列。
+            // 多列：只在锚点图片所在组的前面补 0..newCols-1 个空占位格，把该图片推到鼠标所在列；其他组不动。
             const desiredCol = clamp(Math.floor((mouse.x - innerLeft) / newTile), 0, newCols - 1)
             newPlaceholder = ((desiredCol - hit.localIndex) % newCols + newCols) % newCols
+            newPlaceholderSection = hit.sectionIndex
             targetLeft = 0
             nextSingleOffset = null
           }
-          const newLayout = buildGridLayout(next, el.clientWidth, images, layoutGroupsRef.current, newPlaceholder, nextSingleOffset)
+          const newLayout = buildGridLayout(next, el.clientWidth, images, layoutGroupsRef.current, newPlaceholder, nextSingleOffset, newPlaceholderSection)
           const position = newLayout.positions[hit.index]
           targetTop = position ? innerTop + position.top + offsetRatio * newTile - mouse.y : 0
           if (el.scrollTop === 0 && targetTop < 0) targetTop = 0
@@ -2862,16 +2883,19 @@ window.__ModuleLoader__.load({
           // 鼠标落在组头、占位格或图片外时，按滚动比例留在附近位置。
           const oldMax = Math.max(0, oldLayout.contentHeight - el.clientHeight)
           const ratio = oldMax > 0 ? clamp(el.scrollTop / oldMax, 0, 1) : 0
-          const newLayout = buildGridLayout(next, el.clientWidth, images, layoutGroupsRef.current, 0, null)
+          const newLayout = buildGridLayout(next, el.clientWidth, images, layoutGroupsRef.current, 0, null, 0)
           newPlaceholder = 0
+          newPlaceholderSection = 0
           nextSingleOffset = null
           targetTop = ratio * Math.max(0, newLayout.contentHeight - el.clientHeight)
         }
-        pendingZoomRef.current = { placeholder: newPlaceholder, scrollTop: targetTop, scrollLeft: targetLeft, singleOffset: nextSingleOffset }
+        pendingZoomRef.current = { placeholder: newPlaceholder, placeholderSection: newPlaceholderSection, scrollTop: targetTop, scrollLeft: targetLeft, singleOffset: nextSingleOffset }
         if (newCols !== 1) doubleClickBaseRef.current = null
         placeholderRef.current = newPlaceholder
+        placeholderSectionRef.current = newPlaceholderSection
         singleOffsetRef.current = nextSingleOffset
         setPlaceholder(newPlaceholder)
+        setPlaceholderSection(newPlaceholderSection)
         setSingleOffsetX(nextSingleOffset)
         setZoomIndex(next)
         updatePrefs({ zoomIndex: next })
@@ -2903,14 +2927,14 @@ window.__ModuleLoader__.load({
         if (!el) { pendingZoomRef.current = null; return }
         pendingZoomRef.current = null
         if (images.length === 0) return
-        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, pending.placeholder, pending.singleOffset)
+        const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroups, pending.placeholder, pending.singleOffset, pending.placeholderSection)
         const maxTop = Math.max(0, layout.contentHeight - el.clientHeight)
         const maxLeft = Math.max(0, layout.contentWidth - el.clientWidth)
         el.scrollTop = clamp(pending.scrollTop, 0, maxTop)
         el.scrollLeft = clamp(pending.scrollLeft, 0, maxLeft)
         scrollTopRef.current = el.scrollTop
         setViewport((prev) => ({ ...prev, scrollTop: el.scrollTop, scrollLeft: el.scrollLeft }))
-      }, [zoomIndex, placeholder, singleOffsetX, images, similarGroups, groupsVisible])
+      }, [zoomIndex, placeholder, placeholderSection, singleOffsetX, images, similarGroups, groupsVisible])
 
       useEffect(() => {
         const el = gridRef.current
@@ -2925,10 +2949,12 @@ window.__ModuleLoader__.load({
           if (event.deltaY < 0 && el.scrollTop === 0 && placeholderRef.current > 0) {
             event.preventDefault()
             placeholderRef.current = 0
+            placeholderSectionRef.current = 0
             setPlaceholder(0)
+            setPlaceholderSection(0)
             return
           }
-          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroupsRef.current, placeholderRef.current, singleOffsetRef.current)
+          const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroupsRef.current, placeholderRef.current, singleOffsetRef.current, placeholderSectionRef.current)
           const amount = wheelScrollDelta(el.clientHeight, layout.tile, event.deltaY, event.deltaMode)
           if (!amount) return
           event.preventDefault()
@@ -2938,7 +2964,7 @@ window.__ModuleLoader__.load({
         }
         el.addEventListener('wheel', onWheel, { passive: false })
         return () => el.removeEventListener('wheel', onWheel)
-      }, [zoomAt, zoomIndex, images.length, similarGroups, groupsVisible])
+      }, [zoomAt, zoomIndex, images.length, similarGroups, groupsVisible, placeholderSection])
 
       const openTarget = useCallback((operation) => {
         const files = requireSelection()
@@ -3039,7 +3065,7 @@ window.__ModuleLoader__.load({
           : hasSavedGroups
             ? tr('仅对未分组的图片计算指纹：{count} 张', { count: ungroupedNames.length })
             : tr('按 dHash/aHash 指纹将相似图片分组（会重新读取全部图片，可能较慢）')
-      const metrics = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX)
+      const metrics = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX, placeholderSection)
       const fullQualityMode = metrics.cols === 1
       const layoutOverscan = Math.max(120, metrics.tile * 2)
       const loaderTaskFor = (index) => {
@@ -3105,7 +3131,7 @@ window.__ModuleLoader__.load({
           loader.setDesired([], 0)
           return
         }
-        const layout = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX)
+        const layout = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX, placeholderSection)
         const visible = collectVisibleTiles(layout, viewport.scrollTop, viewport.h, Math.max(120, layout.tile * 2))
         const order = []
         const queued = new Set()
@@ -3126,7 +3152,7 @@ window.__ModuleLoader__.load({
         )
         const focusIndex = centerHit ? centerHit.index : (visible.length > 0 ? visible[Math.floor(visible.length / 2)].index : 0)
         loader.setDesired(tasks, focusIndex)
-      }, [loader, folder, images, similarGroups, groupsVisible, zoomIndex, placeholder, singleOffsetX, viewport.w, viewport.h, viewport.scrollTop, viewport.scrollLeft, prefs.previewEdge, prefs.loadAllThumbnails])
+      }, [loader, folder, images, similarGroups, groupsVisible, zoomIndex, placeholder, placeholderSection, singleOffsetX, viewport.w, viewport.h, viewport.scrollTop, viewport.scrollLeft, prefs.previewEdge, prefs.loadAllThumbnails])
       const loadSummary = loader.summary()
       const loadingDone = loadSummary.ready + loadSummary.error
       const isLoadingImages = loadSummary.active > 0 || loadSummary.queued > 0
