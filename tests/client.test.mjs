@@ -332,6 +332,10 @@ test('grouped wheel scrolling advances the first fully visible row across group 
   assert.equal(helpers.groupedWheelScrollTop(layout, 246, 500, -100, 0), 146)
   assert.equal(helpers.groupedWheelScrollTop(layout, 146, 500, -100, 0), 0)
   assert.equal(helpers.groupedWheelScrollTop(layout, 246, 500, 100, 0), null)
+  // 一个普通滚轮事件永远只走一行，设备上报更大的 deltaY 也不能跳两行。
+  assert.equal(helpers.groupedWheelScrollTop(layout, 0, 500, 200, 0), 146)
+  assert.equal(helpers.groupedWheelScrollTop(layout, 0, 500, 120, 0), 146)
+  assert.equal(helpers.groupedWheelScrollTop(layout, 146, 500, -240, 1), 0)
 
   // 从任意滚动位置开始：第一条完整可见行在 y=120 时，下一行间距 100，不能只滚 100
   // 让旧行仍完整可见；应额外推到 181，使 280 行成为新的第一条完整可见行。

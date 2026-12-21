@@ -581,40 +581,30 @@ window.__ModuleLoader__.load({
     }
 
     // 分组视图的滚轮按“当前第一条完整可见的行”对齐：让下一行/上一行移动到它原来的屏幕位置。
-    function groupedWheelScrollTop(layout, scrollTop, viewportH, deltaY, deltaMode = 0) {
+    // 一个普通滚轮事件固定只走一行，不因设备的 deltaY 较大而一次跳多行。
+    function groupedWheelScrollTop(layout, scrollTop, viewportH, deltaY) {
       if (!layout.grouped || layout.sections.length === 0) return null
       const absolute = Math.abs(deltaY)
       if (absolute === 0) return null
       const rows = layoutImageRows(layout)
       if (rows.length === 0) return null
       const direction = deltaY > 0 ? 1 : -1
-      const notches = deltaMode === 1
-        ? Math.max(1, Math.round(absolute / 3))
-        : deltaMode === 2
-          ? 1
-          : Math.max(1, Math.round(absolute / 100))
       let next = scrollTop
-      let moved = false
-      for (let notch = 0; notch < notches; notch += 1) {
-        let current = -1
-        for (let i = 0; i < rows.length; i += 1) {
-          const top = rows[i].top
-          if (top >= next - 0.5 && top + layout.tile <= next + viewportH + 0.5) {
-            current = i
-            break
-          }
+      let current = -1
+      for (let i = 0; i < rows.length; i += 1) {
+        const top = rows[i].top
+        if (top >= next - 0.5 && top + layout.tile <= next + viewportH + 0.5) {
+          current = i
+          break
         }
-        if (current < 0) break
-        if (direction > 0) {
-          if (current + 1 >= rows.length) break
-          next = Math.max(next + rows[current + 1].top - rows[current].top, rows[current].top + 1)
-        } else {
-          if (current === 0) break
-          next = next + rows[current - 1].top - rows[current].top
-        }
-        moved = true
       }
-      return moved ? next : null
+      if (current < 0) return null
+      if (direction > 0) {
+        if (current + 1 >= rows.length) return null
+        return Math.max(next + rows[current + 1].top - rows[current].top, rows[current].top + 1)
+      }
+      if (current === 0) return null
+      return next + rows[current - 1].top - rows[current].top
     }
 
     function normalizeGroupsForImages(groups, images) {
@@ -3015,7 +3005,7 @@ window.__ModuleLoader__.load({
           let nextScrollTop = el.scrollTop + baseAmount
           const fineGrained = event.deltaMode === 0 && Math.abs(event.deltaY) < 50
           if (layout.grouped && el.clientHeight > layout.tile && !fineGrained) {
-            const rowTarget = groupedWheelScrollTop(layout, el.scrollTop, el.clientHeight, event.deltaY, event.deltaMode)
+            const rowTarget = groupedWheelScrollTop(layout, el.scrollTop, el.clientHeight, event.deltaY)
             if (rowTarget !== null) nextScrollTop = rowTarget
           }
           event.preventDefault()
