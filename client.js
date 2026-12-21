@@ -1539,7 +1539,8 @@ window.__ModuleLoader__.load({
       const [yGapInput, setYGapInput] = useState('0')
       const [format, setFormat] = useState(prefs.exportFormat === 'png' ? 'png' : 'jpg')
       const [maxSize, setMaxSize] = useState(prefs.exportMaxMB || '')
-      const [outDir, setOutDir] = useState(prefs.lastOutputDir || folder)
+      // 单图导出默认回到当前图片所在文件夹；上次导出目录只供其他批量导出模式参考。
+      const [outDir, setOutDir] = useState(folder)
       const [stem, setStem] = useState(fileStem(item.name))
       const [formError, setFormError] = useState('')
       const [pendingExport, setPendingExport] = useState(false)
@@ -1774,7 +1775,7 @@ window.__ModuleLoader__.load({
         setYGapInput('0')
         setFormat(prefs.exportFormat === 'png' ? 'png' : 'jpg')
         setMaxSize(prefs.exportMaxMB || '')
-        setOutDir(prefs.lastOutputDir || folder)
+        setOutDir(folder)
         setStem(fileStem(item.name))
         stemEditedRef.current = false
         setFormError('')

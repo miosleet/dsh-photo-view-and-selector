@@ -750,3 +750,13 @@ test('copy and move to new filter actions advertise the current-folder-prefixed 
   assert.match(source, /tr\('移动到新筛选（新建 当前文件夹名_筛选_XX 文件夹）'\)/)
   assert.doesNotMatch(source, /新建 筛选_XX/)
 })
+
+test('single-image export defaults its output folder to the current image folder, not the last export folder', () => {
+  const start = source.indexOf('function SingleExportDialog(')
+  const end = source.indexOf('\n    function ', start + 20)
+  assert.ok(start >= 0 && end > start)
+  const dialogSource = source.slice(start, end)
+  assert.match(dialogSource, /const \[outDir, setOutDir\] = useState\(folder\)/)
+  assert.match(dialogSource, /setOutDir\(folder\)/)
+  assert.doesNotMatch(dialogSource, /prefs\.lastOutputDir/)
+})
