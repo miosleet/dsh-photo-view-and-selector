@@ -317,3 +317,24 @@ test('grouped grid layout adds headers and gaps, maps names to tiles, and keeps 
   assert.equal(helpers.layoutHitTest(perGroup, 5, 180), null)
   assert.equal(helpers.layoutHitTest(perGroup, 305, 180).index, 1)
 })
+
+test('grouped wheel scrolling advances the first fully visible row across group headers and gaps', () => {
+  const { definition, fakeReact } = loadFactory()
+  const helpers = definition.factory(() => fakeReact).__helpers
+  const images = Array.from({ length: 14 }, (_, i) => ({ name: `row_${i}` }))
+  const groups = [images.slice(0, 2).map((item) => item.name), images.slice(2).map((item) => item.name)]
+  const layout = helpers.buildGridLayout(0, 1000, images, groups)
+  assert.deepEqual(helpers.layoutImageRows(layout).map((row) => row.top), [34, 180, 280])
+
+  // 34 -> 180 (146px) crosses a group header; 180 -> 280 (100px) is a normal row.
+  assert.equal(helpers.groupedWheelScrollTop(layout, 0, 500, 100, 0), 146)
+  assert.equal(helpers.groupedWheelScrollTop(layout, 146, 500, 100, 0), 246)
+  assert.equal(helpers.groupedWheelScrollTop(layout, 246, 500, -100, 0), 146)
+  assert.equal(helpers.groupedWheelScrollTop(layout, 146, 500, -100, 0), 0)
+  assert.equal(helpers.groupedWheelScrollTop(layout, 246, 500, 100, 0), null)
+
+  // 从任意滚动位置开始：第一条完整可见行在 y=120 时，下一行间距 100，不能只滚 100
+  // 让旧行仍完整可见；应额外推到 181，使 280 行成为新的第一条完整可见行。
+  assert.equal(helpers.groupedWheelScrollTop(layout, 60, 500, 100, 0), 181)
+  assert.equal(helpers.wheelScrollDelta(500, 100, 100, 0), 100) // 非分组网格保持原行为
+})

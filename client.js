@@ -562,6 +562,61 @@ window.__ModuleLoader__.load({
       return result
     }
 
+    function layoutImageRows(layout) {
+      const rows = []
+      for (let sectionIndex = 0; sectionIndex < layout.sections.length; sectionIndex += 1) {
+        const section = layout.sections[sectionIndex]
+        if (!section.rows) continue
+        const activePlaceholder = layout.grouped
+          ? (sectionIndex === layout.placeholderSection ? layout.placeholder : 0)
+          : layout.placeholder
+        for (let row = 0; row < section.rows; row += 1) {
+          const firstLocal = row * layout.cols - activePlaceholder
+          const lastLocal = Math.min(section.indexes.length, firstLocal + layout.cols)
+          if (lastLocal <= Math.max(0, firstLocal)) continue
+          rows.push({ top: section.tileTop + row * layout.tile, sectionIndex, row })
+        }
+      }
+      return rows
+    }
+
+    // 分组视图的滚轮按“当前第一条完整可见的行”对齐：让下一行/上一行移动到它原来的屏幕位置。
+    function groupedWheelScrollTop(layout, scrollTop, viewportH, deltaY, deltaMode = 0) {
+      if (!layout.grouped || layout.sections.length === 0) return null
+      const absolute = Math.abs(deltaY)
+      if (absolute === 0) return null
+      const rows = layoutImageRows(layout)
+      if (rows.length === 0) return null
+      const direction = deltaY > 0 ? 1 : -1
+      const notches = deltaMode === 1
+        ? Math.max(1, Math.round(absolute / 3))
+        : deltaMode === 2
+          ? 1
+          : Math.max(1, Math.round(absolute / 100))
+      let next = scrollTop
+      let moved = false
+      for (let notch = 0; notch < notches; notch += 1) {
+        let current = -1
+        for (let i = 0; i < rows.length; i += 1) {
+          const top = rows[i].top
+          if (top >= next - 0.5 && top + layout.tile <= next + viewportH + 0.5) {
+            current = i
+            break
+          }
+        }
+        if (current < 0) break
+        if (direction > 0) {
+          if (current + 1 >= rows.length) break
+          next = Math.max(next + rows[current + 1].top - rows[current].top, rows[current].top + 1)
+        } else {
+          if (current === 0) break
+          next = next + rows[current - 1].top - rows[current].top
+        }
+        moved = true
+      }
+      return moved ? next : null
+    }
+
     function normalizeGroupsForImages(groups, images) {
       const names = new Set(images.map((item) => item.name))
       const seen = new Set()
@@ -2955,10 +3010,16 @@ window.__ModuleLoader__.load({
             return
           }
           const layout = buildGridLayout(zoomIndex, el.clientWidth, images, layoutGroupsRef.current, placeholderRef.current, singleOffsetRef.current, placeholderSectionRef.current)
-          const amount = wheelScrollDelta(el.clientHeight, layout.tile, event.deltaY, event.deltaMode)
-          if (!amount) return
+          const baseAmount = wheelScrollDelta(el.clientHeight, layout.tile, event.deltaY, event.deltaMode)
+          if (!baseAmount) return
+          let nextScrollTop = el.scrollTop + baseAmount
+          const fineGrained = event.deltaMode === 0 && Math.abs(event.deltaY) < 50
+          if (layout.grouped && el.clientHeight > layout.tile && !fineGrained) {
+            const rowTarget = groupedWheelScrollTop(layout, el.scrollTop, el.clientHeight, event.deltaY, event.deltaMode)
+            if (rowTarget !== null) nextScrollTop = rowTarget
+          }
           event.preventDefault()
-          el.scrollTop = clamp(el.scrollTop + amount, 0, Math.max(0, layout.contentHeight - el.clientHeight))
+          el.scrollTop = clamp(nextScrollTop, 0, Math.max(0, layout.contentHeight - el.clientHeight))
           scrollTopRef.current = el.scrollTop
           setViewport((prev) => (prev.scrollTop === el.scrollTop ? prev : { ...prev, scrollTop: el.scrollTop }))
         }
@@ -3369,7 +3430,7 @@ window.__ModuleLoader__.load({
         TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, OutcomeModal,
       },
       __loader: { ImageLoadController },
-      __helpers: { wheelScrollDelta, tileMetrics, formatPercent, buildGridLayout, layoutHitTest, collectVisibleTiles, collectVisibleHeaders },
+      __helpers: { wheelScrollDelta, tileMetrics, formatPercent, buildGridLayout, layoutHitTest, collectVisibleTiles, collectVisibleHeaders, layoutImageRows, groupedWheelScrollTop },
     }
 
   }
