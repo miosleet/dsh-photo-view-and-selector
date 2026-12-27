@@ -1002,3 +1002,19 @@ test('single-image export defaults its output folder to the current image folder
   assert.match(dialogSource, /setOutDir\(folder\)/)
   assert.doesNotMatch(dialogSource, /prefs\.lastOutputDir/)
 })
+
+test('batch image adjust export defaults its output folder to the currently opened folder, not the last export folder', () => {
+  const start = source.indexOf('function BatchExportDialog(')
+  const end = source.indexOf('\n    function ', start + 20)
+  assert.ok(start >= 0 && end > start)
+  const dialogSource = source.slice(start, end)
+  assert.match(dialogSource, /const \[outDir, setOutDir\] = useState\(folder\)/)
+  assert.doesNotMatch(dialogSource, /prefs\.lastOutputDir/)
+  const tree = renderComponent('BatchExportDialog', {
+    folder: 'D:\\Photos\\Current', files: ['a.jpg'],
+    prefs: { exportFormat: 'jpg', exportMaxMB: '', exportLongEdge: '', lastOutputDir: 'D:\\Photos\\Previous' },
+    onClose() {}, onStart() {}, onPickDirectory() {},
+  })
+  const input = collectElements(tree).find((node) => node.type === 'input' && node.props['aria-label'] === 'Output folder')
+  assert.equal(input.props.value, 'D:\\Photos\\Current')
+})

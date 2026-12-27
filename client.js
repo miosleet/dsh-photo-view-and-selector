@@ -2685,7 +2685,7 @@ window.__ModuleLoader__.load({
       const [format, setFormat] = useState(prefs.exportFormat === 'png' ? 'png' : 'jpg')
       const [longEdge, setLongEdge] = useState(prefs.exportLongEdge || '')
       const [maxMB, setMaxMB] = useState(prefs.exportMaxMB || '')
-      const [outDir, setOutDir] = useState(prefs.lastOutputDir || folder)
+      const [outDir, setOutDir] = useState(folder)
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
       const choose = async () => {

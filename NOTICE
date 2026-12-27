@@ -25,6 +25,8 @@ Modifications:
     labels and shortcut hints readable.
   - Added global image sorting by filename, EXIF capture time, file-modified
     time and file size, plus RAW/JPG/PNG/other format visibility filters.
+  - Defaulted the batch adjust & export output folder to the currently opened
+    image folder instead of the previous export destination.
   - Added optional local people grouping with ArcFace face embeddings, OSNet
     body ReID and continuous-shot completion. Pretrained model weights are
     downloaded separately and are not included in this repository or npm package.
