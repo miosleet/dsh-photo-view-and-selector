@@ -23,6 +23,8 @@ Modifications:
   - Unified main-workbench button heights and made the match, selection, zoom
     and action toolbars wrap progressively by content width, keeping full
     labels and shortcut hints readable.
+  - Added global image sorting by filename, EXIF capture time, file-modified
+    time and file size, plus RAW/JPG/PNG/other format visibility filters.
   - Added optional local people grouping with ArcFace face embeddings, OSNet
     body ReID and continuous-shot completion. Pretrained model weights are
     downloaded separately and are not included in this repository or npm package.

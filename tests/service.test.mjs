@@ -2,12 +2,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, copyFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, copyFile, utimes } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
   ViewAndSelectorService, API_PREFIX, MUTATION_HEADER, GROUP_FILE_NAME, LEGACY_GROUP_FILE_NAME, AI_SELECTION_KEY,
   FACE_GROUPING_KEY, buildAiSelectionPlan, parseAiRanking, parseFaceGroupingParams,
+  normalizeImageSortMode, normalizeImageFormatFilters,
 } from '../lib/service.js'
 
 const hooks = (signal = new AbortController().signal) => ({ signal, progress() {} })
@@ -33,6 +34,84 @@ test('listFolder filters, sorts and counts supported images', async () => {
     assert.deepEqual(listing.counts, { common: 2, raw: 0 })
     assert.ok(listing.images.every((item) => item.version && item.size > 0))
     await assert.rejects(() => service.listFolder(path.join(root, 'missing')), /无法访问文件夹/)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('listFolder filters RAW/JPG/PNG/other groups and sorts by modified time or size', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'photo-view-and-selector-sort-'))
+  const folder = path.join(root, 'source')
+  await mkdir(folder)
+  const base = 1_700_000_000_000
+  const rows = [
+    ['z.jpg', 6, 5], ['a.JPEG', 2, 3], ['m.png', 5, 1],
+    ['b.arw', 8, 4], ['c.tiff', 1, 2], ['d.webp', 7, 6],
+  ]
+  try {
+    for (const [name, size, seconds] of rows) {
+      const file = path.join(folder, name)
+      await writeFile(file, 'x'.repeat(size))
+      const time = new Date(base + seconds * 1000)
+      await utimes(file, time, time)
+    }
+    const service = new ViewAndSelectorService()
+    const all = await service.listFolder(folder)
+    assert.deepEqual(all.images.map((item) => item.name), ['a.JPEG', 'b.arw', 'c.tiff', 'd.webp', 'm.png', 'z.jpg'])
+    assert.deepEqual(all.counts, { common: 5, raw: 1 })
+    assert.equal(all.sort, 'name')
+    assert.deepEqual(all.formats, ['raw', 'jpg', 'png', 'other'])
+
+    const raw = await service.listFolder(folder, { formats: ['raw'] })
+    assert.deepEqual(raw.images.map((item) => item.name), ['b.arw'])
+    assert.deepEqual(raw.counts, { common: 0, raw: 1 })
+    assert.deepEqual((await service.listFolder(folder, { formats: ['jpg'] })).images.map((item) => item.name), ['a.JPEG', 'z.jpg'])
+    assert.deepEqual((await service.listFolder(folder, { formats: ['png'] })).images.map((item) => item.name), ['m.png'])
+    assert.deepEqual((await service.listFolder(folder, { formats: ['other'] })).images.map((item) => item.name), ['c.tiff', 'd.webp'])
+    const fromObject = await service.listFolder(folder, { formats: { raw: false, jpg: false, png: false, other: true } })
+    assert.deepEqual(fromObject.images.map((item) => item.name), ['c.tiff', 'd.webp'])
+
+    const byMtime = await service.listFolder(folder, { sort: 'mtime' })
+    assert.deepEqual(byMtime.images.map((item) => item.name), ['m.png', 'c.tiff', 'a.JPEG', 'b.arw', 'z.jpg', 'd.webp'])
+    const bySize = await service.listFolder(folder, { sort: 'size' })
+    assert.deepEqual(bySize.images.map((item) => item.name), ['c.tiff', 'a.JPEG', 'm.png', 'z.jpg', 'd.webp', 'b.arw'])
+    assert.equal((await service.listFolder(folder, { sort: 'unknown' })).sort, 'name')
+    assert.equal(normalizeImageSortMode('size'), 'size')
+    assert.deepEqual([...normalizeImageFormatFilters(['png', 'raw', 'bogus'])], ['raw', 'png'])
+    await assert.rejects(() => service.listFolder(folder, { formats: [] }), /至少选择一种图片格式/)
+    await assert.rejects(() => service.listFolder(folder, { formats: { raw: false, jpg: false, png: false, other: false } }), /至少选择一种图片格式/)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('EXIF sorting uses capture timestamps and falls back to modified time when metadata cannot be read', async () => {
+  const { root, folder } = await fixture()
+  const base = 1_700_000_000_000
+  try {
+    const a = path.join(folder, 'a.png')
+    const b = path.join(folder, 'B.JPG')
+    await utimes(a, new Date(base), new Date(base))
+    await utimes(b, new Date(base + 5000), new Date(base + 5000))
+    const service = new ViewAndSelectorService()
+    service.python = async (command, args) => {
+      assert.equal(command, 'capture_times')
+      assert.deepEqual(args.items.map((item) => item.name).sort(), ['B.JPG', 'a.png'])
+      return { items: [
+        { name: 'a.png', timeMs: base + 9000, source: 'exif-original' },
+        { name: 'B.JPG', timeMs: base + 1000, source: 'exif-original' },
+      ] }
+    }
+    const byExif = await service.listFolder(folder, { sort: 'exif' })
+    assert.equal(byExif.sort, 'exif')
+    assert.deepEqual(byExif.images.map((item) => item.name), ['B.JPG', 'a.png'])
+
+    service.python = async () => ({ items: [
+      { name: 'a.png', timeMs: base + 1000, source: 'exif-original' },
+      { name: 'B.JPG', timeMs: null, source: null },
+    ] })
+    const partial = await service.listFolder(folder, { sort: 'exif' })
+    assert.deepEqual(partial.images.map((item) => item.name), ['a.png', 'B.JPG'], 'a missing numeric capture time falls back instead of sorting as epoch zero')
+
+    service.python = async () => { throw new Error('metadata unavailable') }
+    const fallback = await service.listFolder(folder, { sort: 'exif' })
+    assert.deepEqual(fallback.images.map((item) => item.name), ['a.png', 'B.JPG'], 'missing EXIF metadata falls back to mtime')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -216,6 +295,14 @@ test('HTTP API enforces same-origin mutation guard and serves jobs', async () =>
     const listed = await fetch(`${base}/list`, { method: 'POST', headers, body: JSON.stringify({ folder }) }).then((r) => r.json())
     assert.equal(listed.ok, true)
     assert.equal(listed.total, 2)
+    const filtered = await fetch(`${base}/list`, {
+      method: 'POST', headers, body: JSON.stringify({ folder, sort: 'size', formats: ['png'] }),
+    }).then((r) => r.json())
+    assert.equal(filtered.ok, true)
+    assert.equal(filtered.total, 1)
+    assert.deepEqual(filtered.images.map((item) => item.name), ['a.png'])
+    assert.equal(filtered.sort, 'size')
+    assert.deepEqual(filtered.formats, ['png'])
 
     const status = await fetch(`${base}/status`).then((r) => r.json())
     assert.equal(status.ok, true)

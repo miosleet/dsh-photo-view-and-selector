@@ -563,6 +563,10 @@ test('settings expose editable parameters for all three grouping tiers', () => {
 })
 
 function renderComponent(componentName, props) {
+  return createInteractiveRenderer(componentName, props).render()
+}
+
+function createInteractiveRenderer(componentName, props) {
   const { definition, fakeReact } = loadFactory()
   const states = []
   let cursor = 0
@@ -575,9 +579,13 @@ function renderComponent(componentName, props) {
     if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
     return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next }]
   }
-  const exports = definition.factory(() => fakeReact)
-  assert.equal(typeof exports.__components[componentName], 'function')
-  return exports.__components[componentName](props)
+  const render = () => {
+    cursor = 0
+    const exports = definition.factory(() => fakeReact)
+    assert.equal(typeof exports.__components[componentName], 'function')
+    return exports.__components[componentName](props)
+  }
+  return { render, states }
 }
 
 function collectText(node, output = []) {
@@ -692,6 +700,99 @@ test('settings dialog exposes editable numeric fields for every grouping tier', 
   assert.match(inputs.find((node) => node.props['aria-label'] === 'Body ReID match threshold').props.title, /Body ReID match threshold \(0–1\).*clothing and body appearance/)
   assert.match(inputs.find((node) => node.props['aria-label'] === 'Continuity appearance threshold').props.title, /Continuity appearance threshold \(0–1\).*intermediate back views/)
   assert.ok(inputs.filter((node) => node.props.type === 'checkbox').some((node) => node.props.checked === true))
+})
+
+test('image sort and format preferences normalize and stay wired to the listing API', () => {
+  const { definition, fakeReact } = loadFactory()
+  const helpers = definition.factory(() => fakeReact).__helpers
+  assert.equal(helpers.normalizeImageSort('exif'), 'exif')
+  assert.equal(helpers.normalizeImageSort('size'), 'size')
+  assert.equal(helpers.normalizeImageSort('mtime'), 'mtime')
+  assert.equal(helpers.normalizeImageSort('unknown'), 'name')
+  assert.deepEqual(helpers.normalizeImageFormats(undefined), { raw: true, jpg: true, png: true, other: true })
+  assert.deepEqual(helpers.normalizeImageFormats({ raw: false, jpg: true, png: false, other: false }), {
+    raw: false, jpg: true, png: false, other: false,
+  })
+  assert.deepEqual(helpers.normalizeImageFormats({ raw: false, jpg: false, png: false, other: false }), {
+    raw: true, jpg: true, png: true, other: true,
+  }, 'a corrupted empty selection restores the safe all-formats default')
+  assert.deepEqual(helpers.imageListingOptions({
+    imageSort: 'mtime', imageFormats: { raw: true, jpg: false, png: true, other: false },
+  }), { sort: 'mtime', formats: ['raw', 'png'] })
+  assert.match(source, /imageSort: normalizeImageSort\(parsed\.imageSort\),\s*imageFormats: normalizeImageFormats\(parsed\.imageFormats\)/)
+  assert.match(source, /merged\.prefsVersion = 6/)
+  assert.match(source, /api\('\/list', \{ body: \{ folder: text, \.\.\.imageListingOptions\(prefsRef\.current\) \} \}\)/)
+  assert.match(source, /api\('\/list', \{ body: \{ folder: current, \.\.\.imageListingOptions\(prefsRef\.current\) \} \}\)/)
+  assert.match(source, /api\('\/match', \{ body: \{ folder: folderRef\.current, query: nameQuery, formats: imageListingOptions\(prefsRef\.current\)\.formats \} \}\)/)
+  assert.match(source, /if \(changed && folderRef\.current\) void refreshFolder\(\)/)
+})
+
+test('global settings place sort and format choices above thumbnail max edge and save checked formats', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers, normalizeFaceGrouping } = definition.factory(() => fakeReact).__helpers
+  let saved = null
+  const renderer = createInteractiveRenderer('SettingsDialog', {
+    prefs: {
+      previewEdge: 1280, previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80, loadAllThumbnails: false,
+      exportFormat: 'jpg', exportMaxMB: '', exportLongEdge: '', aiBatchSize: 50,
+      groupingTiers: normalizeGroupingTiers(undefined), faceGrouping: normalizeFaceGrouping(undefined),
+      imageSort: 'name', imageFormats: { raw: true, jpg: true, png: true, other: true },
+    },
+    status: null, onClose() {}, onSave(patch) { saved = patch }, onRefreshStatus() {},
+  })
+  let tree = renderer.render()
+  const text = collectText(tree).join('\n')
+  assert.ok(text.indexOf('Image sort order') < text.indexOf('Thumbnail max edge'), 'sort choice must be above thumbnail max edge')
+  assert.ok(text.indexOf('File formats') < text.indexOf('Thumbnail max edge'), 'format choices must be above thumbnail max edge')
+  const elements = collectElements(tree)
+  const sortSelect = elements.find((node) => node.type === 'select' && node.props['aria-label'] === 'Image sort order')
+  assert.ok(sortSelect)
+  assert.deepEqual(collectElements(sortSelect).filter((node) => node.type === 'option').map((node) => collectText(node).join('')), [
+    'Sort by filename', 'Sort by EXIF time', 'Sort by file modified time', 'Sort by file size',
+  ])
+  let boxes = elements.filter((node) => node.type === 'input' && node.props.type === 'checkbox'
+    && ['RAW', 'JPG', 'PNG', 'Other'].includes(node.props['aria-label']))
+  assert.deepEqual(boxes.map((node) => node.props['aria-label']), ['RAW', 'JPG', 'PNG', 'Other'])
+  assert.ok(boxes.every((node) => node.props.checked === true))
+  assert.match(text, /Filenames sort A→Z; EXIF and file-modified times sort oldest to newest; file sizes sort smallest to largest\./)
+  assert.match(text, /Other covers BMP, GIF, TIFF and WebP\./)
+
+  sortSelect.props.onChange({ target: { value: 'exif' } })
+  tree = renderer.render()
+  boxes = collectElements(tree).filter((node) => node.type === 'input' && node.props.type === 'checkbox'
+    && ['RAW', 'JPG', 'PNG', 'Other'].includes(node.props['aria-label']))
+  boxes.find((node) => node.props['aria-label'] === 'RAW').props.onChange({ target: { checked: false } })
+  boxes.find((node) => node.props['aria-label'] === 'PNG').props.onChange({ target: { checked: false } })
+  tree = renderer.render()
+  const save = collectElements(tree).find((node) => node.type === 'button' && collectText(node).includes('Save settings'))
+  save.props.onClick()
+  assert.equal(saved.imageSort, 'exif')
+  assert.deepEqual(saved.imageFormats, { raw: false, jpg: true, png: false, other: true })
+})
+
+test('global settings refuse to save when every image format is unchecked', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers, normalizeFaceGrouping } = definition.factory(() => fakeReact).__helpers
+  let saved = null
+  const renderer = createInteractiveRenderer('SettingsDialog', {
+    prefs: {
+      previewEdge: 1280, previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80, loadAllThumbnails: false,
+      exportFormat: 'jpg', exportMaxMB: '', exportLongEdge: '', aiBatchSize: 50,
+      groupingTiers: normalizeGroupingTiers(undefined), faceGrouping: normalizeFaceGrouping(undefined),
+      imageSort: 'name', imageFormats: { raw: true, jpg: true, png: true, other: true },
+    },
+    status: null, onClose() {}, onSave(patch) { saved = patch }, onRefreshStatus() {},
+  })
+  let tree = renderer.render()
+  const elements = collectElements(tree)
+  for (const label of ['RAW', 'JPG', 'PNG', 'Other']) {
+    const box = elements.find((node) => node.type === 'input' && node.props['aria-label'] === label)
+    box.props.onChange({ target: { checked: false } })
+  }
+  tree = renderer.render()
+  collectElements(tree).find((node) => node.type === 'button' && collectText(node).includes('Save settings')).props.onClick()
+  assert.equal(saved, null)
+  assert.match(source, /if \(selectedImageFormats\.length === 0\) \{ setError\(tr\('至少选择一种图片格式。'\)\); return \}/)
 })
 
 test('face grouping defaults and normalization stay in sync with the host limits', () => {

@@ -46,11 +46,25 @@ window.__ModuleLoader__.load({
       continuityMaxGap: '连续拍摄最大间隔（张）：同一人物前后两个 ArcFace 人脸锚点之间，最多尝试补全多少张中间照片；超过则不做连续推断。',
       continuityThreshold: '连续补全人体外观阈值（0–1）：在前后人脸锚点之间推断中间背影时使用的较低人体相似度下限；越低越积极，也更容易误关联。',
     }
+    const IMAGE_SORT_OPTIONS = [
+      { id: 'name', label: '按文件名排序' },
+      { id: 'exif', label: '按EXIF时间排序' },
+      { id: 'mtime', label: '按文件更改时间排序' },
+      { id: 'size', label: '按文件大小排序' },
+    ]
+    const IMAGE_FORMAT_OPTIONS = [
+      { id: 'raw', label: 'RAW' },
+      { id: 'jpg', label: 'JPG' },
+      { id: 'png', label: 'PNG' },
+      { id: 'other', label: '其他' },
+    ]
+    const DEFAULT_IMAGE_FORMATS = { raw: true, jpg: true, png: true, other: true }
     const DEFAULT_PREFS = {
-      prefsVersion: 5, lastFolder: '', zoomIndex: 0, previewEdge: 1280,
+      prefsVersion: 6, lastFolder: '', zoomIndex: 0, previewEdge: 1280,
       previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80, loadAllThumbnails: false,
       exportFormat: 'jpg', exportMaxMB: '', exportLongEdge: '', lastOutputDir: '', recentFolders: [],
       groupingTier: 'standard', groupingTiers: DEFAULT_GROUPING_TIERS, aiBatchSize: 50, faceGrouping: DEFAULT_FACE_GROUPING,
+      imageSort: 'name', imageFormats: DEFAULT_IMAGE_FORMATS,
     }
 
     // 浏览器端文案以中文原文为 key；en 提供英文，zh 直接从 en 的 key 生成。
@@ -141,6 +155,19 @@ window.__ModuleLoader__.load({
       '留空表示按最高品质导出。': 'Leave empty for highest quality.',
       '默认长边像素（批量导出）': 'Default long edge (batch export)',
       '留空表示不调整分辨率。': 'Leave empty to keep the original resolution.',
+      '图片排序方式': 'Image sort order',
+      '按文件名排序': 'Sort by filename',
+      '按EXIF时间排序': 'Sort by EXIF time',
+      '按文件更改时间排序': 'Sort by file modified time',
+      '按文件大小排序': 'Sort by file size',
+      '文件名按 A→Z；EXIF 时间和文件更改时间按从旧到新；文件大小按从小到大排序。': 'Filenames sort A→Z; EXIF and file-modified times sort oldest to newest; file sizes sort smallest to largest.',
+      '按EXIF时间排序时，优先读取 DateTimeOriginal，其次 DateTimeDigitized 和 DateTime；没有可用 EXIF 时回退到文件更改时间。': 'EXIF sorting prefers DateTimeOriginal, then DateTimeDigitized and DateTime; files without usable EXIF fall back to their modified time.',
+      '文件格式': 'File formats',
+      '其他': 'Other',
+      '选择打开文件夹后显示的图片格式；至少保留一种。其他包括 BMP、GIF、TIFF、WebP。': 'Choose the formats shown after opening a folder; keep at least one selected. Other covers BMP, GIF, TIFF and WebP.',
+      '至少选择一种图片格式。': 'Keep at least one image format selected.',
+      '当前格式筛选下没有图片': 'No images match the selected formats',
+      '请调整全局设置中的“文件格式”勾选。': 'Adjust the File formats choices in global Settings.',
       '图像服务': 'Imaging service',
       'Python': 'Python',
       'Pillow': 'Pillow',
@@ -524,6 +551,25 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function normalizeImageSort(value) {
+      return IMAGE_SORT_OPTIONS.some((option) => option.id === value) ? value : 'name'
+    }
+
+    function normalizeImageFormats(value) {
+      const source = value && typeof value === 'object' ? value : {}
+      const normalized = {}
+      for (const option of IMAGE_FORMAT_OPTIONS) normalized[option.id] = source[option.id] !== false
+      return Object.values(normalized).some(Boolean) ? normalized : { ...DEFAULT_IMAGE_FORMATS }
+    }
+
+    function imageListingOptions(prefs) {
+      const formats = normalizeImageFormats(prefs && prefs.imageFormats)
+      return {
+        sort: normalizeImageSort(prefs && prefs.imageSort),
+        formats: IMAGE_FORMAT_OPTIONS.map((option) => option.id).filter((id) => formats[id]),
+      }
+    }
+
     function readPrefs() {
       try {
         const raw = window.localStorage.getItem(PREFS_KEY)
@@ -535,6 +581,8 @@ window.__ModuleLoader__.load({
             groupingTier: validGroupingTier(parsed.groupingTier),
             groupingTiers: normalizeGroupingTiers(fromCurrentPrefs ? parsed.groupingTiers : undefined),
             faceGrouping: normalizeFaceGrouping(parsed.faceGrouping),
+            imageSort: normalizeImageSort(parsed.imageSort),
+            imageFormats: normalizeImageFormats(parsed.imageFormats),
             aiBatchSize: Number.isInteger(parsed.aiBatchSize) && parsed.aiBatchSize >= 1 && parsed.aiBatchSize <= 600
               ? parsed.aiBatchSize : DEFAULT_PREFS.aiBatchSize,
           }
@@ -542,11 +590,11 @@ window.__ModuleLoader__.load({
           if (!parsed.prefsVersion) {
             if (Number(parsed.previewEdge) === 768) merged.previewEdge = 1280
           }
-          merged.prefsVersion = 5
+          merged.prefsVersion = 6
           return merged
         }
       } catch { /* ignore corrupted local preferences */ }
-      return { ...DEFAULT_PREFS }
+      return { ...DEFAULT_PREFS, imageFormats: { ...DEFAULT_IMAGE_FORMATS } }
     }
 
     function writePrefs(prefs) {
@@ -2257,6 +2305,8 @@ window.__ModuleLoader__.load({
       const [hqWorkers, setHqWorkers] = useState(String(prefs.hqWorkers || 2))
       const [cacheSize, setCacheSize] = useState(String(prefs.previewCacheSize || 80))
       const [loadAll, setLoadAll] = useState(prefs.loadAllThumbnails === true)
+      const [imageSort, setImageSort] = useState(() => normalizeImageSort(prefs.imageSort))
+      const [imageFormats, setImageFormats] = useState(() => normalizeImageFormats(prefs.imageFormats))
       const [format, setFormat] = useState(prefs.exportFormat === 'png' ? 'png' : 'jpg')
       const [maxMB, setMaxMB] = useState(prefs.exportMaxMB || '')
       const [longEdge, setLongEdge] = useState(prefs.exportLongEdge || '')
@@ -2368,10 +2418,14 @@ window.__ModuleLoader__.load({
           || faceGrouping.continuityMaxGap < 1 || faceGrouping.continuityMaxGap > 100) {
           setError(tr('连续拍摄最大间隔必须为 1–100 的整数。')); return
         }
+        const selectedImageFormats = IMAGE_FORMAT_OPTIONS.map((option) => option.id).filter((id) => imageFormats[id] === true)
+        if (selectedImageFormats.length === 0) { setError(tr('至少选择一种图片格式。')); return }
         onSave({
           previewEdge: [512, 768, 1024, 1280].includes(edge) ? edge : 1280,
           previewWorkers: previewThreads, hqWorkers: hqThreads,
           previewCacheSize: cacheCount, loadAllThumbnails: loadAll,
+          imageSort: normalizeImageSort(imageSort),
+          imageFormats: Object.fromEntries(IMAGE_FORMAT_OPTIONS.map((option) => [option.id, selectedImageFormats.includes(option.id)])),
           exportFormat: format, exportMaxMB: maxMB.trim(), exportLongEdge: longEdge.trim(),
           groupingTiers, aiBatchSize, faceGrouping,
         })
@@ -2383,6 +2437,21 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'pc-btn primary', onClick: save }, tr('保存设置'))),
       },
       h('div', { className: 'pc-form' },
+        h('label', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('图片排序方式')),
+          h('select', { className: 'pc-select', value: imageSort, onChange: (event) => setImageSort(event.target.value), 'aria-label': tr('图片排序方式') },
+            IMAGE_SORT_OPTIONS.map((option) => h('option', { key: option.id, value: option.id }, tr(option.label)))),
+          h('div', { className: 'pc-hint' }, tr('文件名按 A→Z；EXIF 时间和文件更改时间按从旧到新；文件大小按从小到大排序。') + ' ' + tr('按EXIF时间排序时，优先读取 DateTimeOriginal，其次 DateTimeDigitized 和 DateTime；没有可用 EXIF 时回退到文件更改时间。'))),
+        h('div', { className: 'pc-field' },
+          h('span', { className: 'pc-label' }, tr('文件格式')),
+          h('div', { className: 'pc-row' },
+            IMAGE_FORMAT_OPTIONS.map((option) => h('label', { className: 'pc-checkbox', key: option.id },
+              h('input', {
+                type: 'checkbox', checked: imageFormats[option.id] === true, 'aria-label': tr(option.label),
+                onChange: (event) => setImageFormats((prev) => ({ ...prev, [option.id]: event.target.checked })),
+              }),
+              tr(option.label)))),
+          h('div', { className: 'pc-hint' }, tr('选择打开文件夹后显示的图片格式；至少保留一种。其他包括 BMP、GIF、TIFF、WebP。'))),
         h('label', { className: 'pc-field' },
           h('span', { className: 'pc-label' }, tr('缩略图最长边')),
           h('select', { className: 'pc-select', value: previewEdge, onChange: (event) => setPreviewEdge(event.target.value), 'aria-label': tr('缩略图最长边') },
@@ -3057,12 +3126,11 @@ window.__ModuleLoader__.load({
       const prefsRef = useRef(prefs)
       prefsRef.current = prefs
       const updatePrefs = useCallback((patch) => {
-        setPrefs((prev) => {
-          const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }
-          prefsRef.current = next
-          writePrefs(next)
-          return next
-        })
+        const prev = prefsRef.current
+        const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }
+        prefsRef.current = next
+        writePrefs(next)
+        setPrefs(next)
       }, [])
       const [pathInput, setPathInput] = useState(initialPrefs.lastFolder || '')
       const [folder, setFolder] = useState('')
@@ -3199,7 +3267,7 @@ window.__ModuleLoader__.load({
         setLoadingFolder(true)
         setLoadError('')
         try {
-          const data = await api('/list', { body: { folder: text } })
+          const data = await api('/list', { body: { folder: text, ...imageListingOptions(prefsRef.current) } })
           loader.clear()
           const loaded = orderImagesForGroups(data.images || [], data.grouping && data.grouping.groups)
           plainImagesRef.current = data.images || []
@@ -3271,7 +3339,7 @@ window.__ModuleLoader__.load({
         const current = folderRef.current
         if (!current) return
         try {
-          const data = await api('/list', { body: { folder: current } })
+          const data = await api('/list', { body: { folder: current, ...imageListingOptions(prefsRef.current) } })
           loader.clear()
           const loaded = orderImagesForGroups(data.images || [], data.grouping && data.grouping.groups)
           plainImagesRef.current = data.images || []
@@ -3417,7 +3485,7 @@ window.__ModuleLoader__.load({
       const submitMatch = useCallback(async () => {
         if (!folderRef.current) { notify(tr('请先打开图片文件夹。'), 'info'); return }
         try {
-          const data = await api('/match', { body: { folder: folderRef.current, query: nameQuery } })
+          const data = await api('/match', { body: { folder: folderRef.current, query: nameQuery, formats: imageListingOptions(prefsRef.current).formats } })
           queryOverrideRef.current = data.matched.join(',')
           const next = new Set(data.matched)
           setSelected(next)
@@ -4211,6 +4279,7 @@ window.__ModuleLoader__.load({
         ? tr(loadSummary.kind === 'image' ? '正在加载 {done} / {total} 张完整图片' : '正在加载 {done} / {total} 张缩略图', { done: loadingDone, total: loadSummary.total })
         : tr('Ctrl + 滚轮缩放 · 双击图片放大单列')
       const zoomText = metrics.cols === 1 ? tr('1 列 · {pct}', { pct: formatPercent(metrics.z) }) : tr('{cols} 列', { cols: metrics.cols })
+      const formatFiltered = imageListingOptions(prefs).formats.length < IMAGE_FORMAT_OPTIONS.length
 
       let jobText = ''
       if (job) {
@@ -4325,13 +4394,23 @@ window.__ModuleLoader__.load({
             h('div', { className: 'pc-empty-title' }, tr('还没有打开图片文件夹')),
             h('div', { className: 'pc-empty-hint' }, tr('在上方粘贴或选择图片文件夹，按 Enter 开始读取。'))) : null,
           folder && !loadingFolder && images.length === 0 ? h('div', { className: 'pc-empty' },
-            h('div', { className: 'pc-empty-title' }, tr('此文件夹没有受支持的图片')),
-            h('div', { className: 'pc-empty-hint' }, tr('支持 JPG、PNG、BMP、GIF、TIFF、WEBP 与常见 RAW 格式。'))) : null,
+            h('div', { className: 'pc-empty-title' }, tr(formatFiltered ? '当前格式筛选下没有图片' : '此文件夹没有受支持的图片')),
+            h('div', { className: 'pc-empty-hint' }, tr(formatFiltered
+              ? '请调整全局设置中的“文件格式”勾选。'
+              : '支持 JPG、PNG、BMP、GIF、TIFF、WEBP 与常见 RAW 格式。'))) : null,
           loadingFolder ? h('div', { className: 'pc-empty' }, h('span', { className: 'pc-tile-loading' }), h('div', { className: 'pc-empty-title' }, tr('正在读取文件夹…'))) : null),
         images.length > 0 ? h('div', { className: 'pc-grid-hint' }, loadHint) : null),
       modal && modal.type === 'settings' ? h(SettingsDialog, {
         prefs, status, onClose: () => setModal(null),
-        onSave: (patch) => { updatePrefs(patch); setModal(null) },
+        onSave: (patch) => {
+          const previous = prefsRef.current
+          const previousFormats = normalizeImageFormats(previous.imageFormats)
+          const changed = normalizeImageSort(patch.imageSort) !== normalizeImageSort(previous.imageSort)
+            || IMAGE_FORMAT_OPTIONS.some((option) => patch.imageFormats[option.id] !== previousFormats[option.id])
+          updatePrefs(patch)
+          setModal(null)
+          if (changed && folderRef.current) void refreshFolder()
+        },
         onRefreshStatus: refreshStatus,
       }) : null,
       modal && modal.type === 'grouping' ? h(GroupingDialog, {
@@ -4474,6 +4553,7 @@ window.__ModuleLoader__.load({
         collectVisibleTiles, collectVisibleHeaders, layoutImageRows, groupedWheelScrollTop,
         aiSelectionPeriod, aiSelectionCost, aiSelectionPlan, formatAiMoney,
         normalizeGroupingTier, normalizeGroupingTiers, validGroupingTier, normalizeFaceGrouping,
+        normalizeImageSort, normalizeImageFormats, imageListingOptions,
       },
     }
 

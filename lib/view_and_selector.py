@@ -29,6 +29,7 @@ import threading
 import traceback
 import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 
 warnings.filterwarnings("ignore")
@@ -184,6 +185,117 @@ def load_source(path, full=False, max_edge=None):
     if max_edge and max(image.size) > max_edge:
         image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
     return image
+
+
+def _clean_exif_text(value):
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("ascii", "ignore")
+        except Exception:
+            value = value.decode("utf-8", "ignore")
+    if not isinstance(value, str):
+        return ""
+    return value.replace("\x00", "").strip()
+
+
+def _exif_datetime(value):
+    """解析 EXIF 中的日期时间；Date/Time 标签通常没有时区信息。"""
+
+    text = _clean_exif_text(value)
+    if not text:
+        return None
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S"):
+        try:
+            parsed = datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        if 1900 <= parsed.year <= 2999:
+            return parsed
+    return None
+
+
+def _image_capture_time(image):
+    exif = image.getexif()
+    inner = {}
+    try:
+        candidate = exif.get_ifd(0x8769)
+        if isinstance(candidate, dict):
+            inner = candidate
+    except Exception:
+        pass
+    for tags, label in (
+        ((36867,), "exif-original"),
+        ((36868,), "exif-digitized"),
+        ((306,), "exif-datetime"),
+    ):
+        for tag in tags:
+            for container in (inner, exif):
+                value = container.get(tag)
+                found = _exif_datetime(value)
+                if found is not None:
+                    return found, label, _clean_exif_text(value)
+    return None
+
+
+def read_capture_time(path):
+    """
+    读取用于排序的拍摄时间。优先级：EXIF DateTimeOriginal → DateTimeDigitized →
+    DateTime；没有可用 EXIF 时回退到文件修改时间（本地时区）。
+    """
+
+    found = None
+    try:
+        with Image.open(path) as image:
+            found = _image_capture_time(image)
+    except Exception:
+        found = None
+    if found is None and Path(path).suffix.lower() in RAW_EXTS and rawpy is not None:
+        # 某些 RAW 无法直接由 Pillow 读取；相机通常会在内嵌 JPEG 预览中保留 EXIF。
+        try:
+            with rawpy.imread(str(path)) as raw:
+                thumb = raw.extract_thumb()
+                if thumb.format == rawpy.ThumbFormat.JPEG:
+                    with Image.open(io.BytesIO(thumb.data)) as image:
+                        found = _image_capture_time(image)
+        except Exception:
+            found = None
+    if found is None:
+        parsed = datetime.fromtimestamp(Path(path).stat().st_mtime)
+        source = "file-mtime"
+        raw_value = parsed.strftime("%Y:%m:%d %H:%M:%S")
+    else:
+        parsed, source, raw_value = found
+    try:
+        time_ms = int(parsed.timestamp() * 1000)
+    except (OverflowError, OSError, ValueError):
+        time_ms = None
+    return {
+        "time": parsed.strftime("%Y%m%d%H%M%S"),
+        "timeMs": time_ms,
+        "source": source,
+        "rawValue": raw_value,
+    }
+
+
+def cmd_capture_times(args):
+    """只读地读取排序用的时间信息，不修改任何文件。"""
+
+    items = args.get("items") or []
+    total = len(items)
+    counts = {"exif-original": 0, "exif-digitized": 0, "exif-datetime": 0, "file-mtime": 0}
+    rows = []
+    for index, item in enumerate(items):
+        path = str(item.get("path") or "")
+        name = str(item.get("name") or Path(path).name)
+        if index == 0 or (index + 1) % 10 == 0 or index + 1 == total:
+            progress(index, total, "正在读取拍摄时间 %d/%d：%s" % (index + 1, total, name))
+        try:
+            row = read_capture_time(path)
+            counts[row["source"]] = counts.get(row["source"], 0) + 1
+            rows.append({"name": name, **row})
+        except Exception as error:
+            rows.append({"name": name, "time": None, "timeMs": None, "source": None, "error": str(error) or error.__class__.__name__})
+    return {"items": rows, "counts": counts}
 
 
 GROUPING_EDGE = 64
@@ -1008,6 +1120,7 @@ COMMANDS = {
     "single": cmd_single,
     "recycle": cmd_recycle,
     "group": cmd_group,
+    "capture_times": cmd_capture_times,
     "face_probe": lambda args: __import__("face_grouping").probe_face_grouping(args),
     "face_group": lambda args: __import__("face_grouping").run_face_grouping(args, progress),
 }

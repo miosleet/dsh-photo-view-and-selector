@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance
@@ -381,6 +383,62 @@ class ViewAndSelectorHelperTests(unittest.TestCase):
             error, _ = run_helper("group", {"items": [], **payload}, expect_ok=False)
             self.assertIsNotNone(error)
             self.assertIn(text, error["message"])
+
+    def test_capture_times_prefers_exif_original_and_includes_sortable_timestamp(self):
+        with tempfile.TemporaryDirectory(prefix="photo-sort-time-") as tmp:
+            folder = Path(tmp)
+            cases = [
+                ("original.jpg", {306: "2001:02:03 04:05:06", 36868: "2021:04:05 06:07:08", 36867: "2020:03:04 05:06:07"}, "20200304050607", "exif-original"),
+                ("digitized.jpg", {306: "2001:02:03 04:05:06", 36868: "2021:04:05 06:07:08"}, "20210405060708", "exif-digitized"),
+                ("datetime.jpg", {306: "2001:02:03 04:05:06"}, "20010203040506", "exif-datetime"),
+            ]
+            items = []
+            for name, tags, _, _ in cases:
+                path = folder / name
+                exif = Image.Exif()
+                for tag, value in tags.items():
+                    exif[tag] = value
+                Image.new("RGB", (24, 24), "red").save(path, exif=exif, quality=90)
+                items.append({"path": str(path), "name": name})
+            data, events = run_helper("capture_times", {"items": items})
+            self.assertEqual([row["time"] for row in data["items"]], [row[2] for row in cases])
+            self.assertEqual([row["source"] for row in data["items"]], [row[3] for row in cases])
+            self.assertTrue(all(isinstance(row["timeMs"], int) for row in data["items"]))
+            self.assertEqual(
+                [row["timeMs"] for row in data["items"]],
+                [int(datetime.strptime(row[2], "%Y%m%d%H%M%S").timestamp() * 1000) for row in cases],
+            )
+            self.assertEqual(data["counts"]["exif-original"], 1)
+            self.assertEqual(data["counts"]["exif-digitized"], 1)
+            self.assertEqual(data["counts"]["exif-datetime"], 1)
+            self.assertTrue(any(event.get("type") == "progress" for event in events))
+            for name in (row[0] for row in cases):
+                self.assertTrue((folder / name).is_file(), "reading metadata must not modify any file")
+
+    def test_capture_times_falls_back_to_mtime_when_exif_is_missing_or_invalid(self):
+        with tempfile.TemporaryDirectory(prefix="photo-sort-time-fallback-") as tmp:
+            folder = Path(tmp)
+            timestamp = 1700000123
+            expected = datetime.fromtimestamp(timestamp).strftime("%Y%m%d%H%M%S")
+            expected_ms = int(datetime.fromtimestamp(timestamp).timestamp() * 1000)
+            missing = folder / "no-exif.png"
+            Image.new("RGB", (24, 24), "blue").save(missing)
+            os.utime(missing, (timestamp, timestamp))
+            invalid = folder / "invalid.jpg"
+            exif = Image.Exif()
+            exif[36867] = "0000:00:00 00:00:00"
+            Image.new("RGB", (24, 24), "green").save(invalid, exif=exif, quality=90)
+            os.utime(invalid, (timestamp, timestamp))
+            data, _ = run_helper("capture_times", {"items": [
+                {"path": str(missing), "name": "no-exif.png"},
+                {"path": str(invalid), "name": "invalid.jpg"},
+            ]})
+            for row in data["items"]:
+                self.assertEqual(row["time"], expected)
+                self.assertEqual(row["timeMs"], expected_ms)
+                self.assertEqual(row["source"], "file-mtime")
+                self.assertRegex(row["time"], r"^\d{14}$")
+            self.assertEqual(data["counts"]["file-mtime"], 2)
 
 
 if __name__ == "__main__":
