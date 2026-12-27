@@ -32,11 +32,25 @@ window.__ModuleLoader__.load({
       aspectTolerance: '宽高比容差（0–100%）：两张图宽高比允许相差的最大相对比例；越大越容易归为同组。',
       correlationThreshold: '相关系数下限（0–1）：标准化灰度缩略图整体明暗布局的 Pearson 相关系数最低要求；越小越容易归为同组。',
     }
+    const DEFAULT_FACE_GROUPING = {
+      faceThreshold: 0.45, faceDetScore: 0.55, minFaceSize: 32,
+      bodyEnabled: true, bodyReidThreshold: 0.65, bodyDetScore: 0.45,
+      continuityEnabled: true, continuityMaxGap: 5, continuityThreshold: 0.50,
+    }
+    const FACE_PARAM_HELP = {
+      faceThreshold: 'ArcFace 人脸匹配阈值（0–1）：同一人物两张脸的余弦相似度最低要求；越高越严格，越不容易把相似的人误合并。',
+      faceDetScore: 'ArcFace 人脸检测最低置信度（0–1）：低于该值的脸会被忽略；越高只保留更可靠、更清晰的正脸。',
+      minFaceSize: '最小人脸尺寸（像素）：人脸框短边小于该值时不参与识别；合影中的小脸可适当调低。',
+      bodyReidThreshold: '人体 ReID 匹配阈值（0–1）：根据衣着、体态等人体外观把无脸/背影关联到人物的余弦相似度最低要求；越高越严格。',
+      bodyDetScore: '人体检测最低置信度（0–1）：低于该值的人体框不会用于 ReID 匹配；越高越保守。',
+      continuityMaxGap: '连续拍摄最大间隔（张）：同一人物前后两个 ArcFace 人脸锚点之间，最多尝试补全多少张中间照片；超过则不做连续推断。',
+      continuityThreshold: '连续补全人体外观阈值（0–1）：在前后人脸锚点之间推断中间背影时使用的较低人体相似度下限；越低越积极，也更容易误关联。',
+    }
     const DEFAULT_PREFS = {
-      prefsVersion: 4, lastFolder: '', zoomIndex: 0, previewEdge: 1280,
+      prefsVersion: 5, lastFolder: '', zoomIndex: 0, previewEdge: 1280,
       previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80, loadAllThumbnails: false,
       exportFormat: 'jpg', exportMaxMB: '', exportLongEdge: '', lastOutputDir: '', recentFolders: [],
-      groupingTier: 'standard', groupingTiers: DEFAULT_GROUPING_TIERS, aiBatchSize: 50,
+      groupingTier: 'standard', groupingTiers: DEFAULT_GROUPING_TIERS, aiBatchSize: 50, faceGrouping: DEFAULT_FACE_GROUPING,
     }
 
     // 浏览器端文案以中文原文为 key；en 提供英文，zh 直接从 en 的 key 生成。
@@ -322,6 +336,69 @@ window.__ModuleLoader__.load({
       '每个档位的相关系数下限必须为 0–1 的数值。': 'Each tier’s correlation minimum must be a number from 0 to 1.',
       '自动选片会直接使用这里的“单次对比的图片数量”，该设置只在全局设置中显示和修改。': 'Auto select always uses this “Images per comparison” value; it is shown and changed only in global Settings.',
       '自动选片': 'Auto select',
+      '图片分组': 'Image grouping',
+      '图片分组…': 'Image grouping…',
+      '打开图片分组对话框，可选择人物分组或相似分组': 'Open image grouping to choose People or Similar images',
+      '分组类型': 'Grouping type',
+      '人物分组': 'People',
+      '相似分组': 'Similar images',
+      'ArcFace 人脸识别': 'ArcFace face recognition',
+      '人体 ReID 与连续拍摄补全': 'Body ReID & continuous-shot filling',
+      'ArcFace 人脸匹配阈值': 'ArcFace match threshold',
+      'ArcFace 人脸检测最低置信度': 'ArcFace detection score',
+      '最小人脸尺寸（像素）': 'Minimum face size (px)',
+      '人体 ReID 匹配阈值': 'Body ReID match threshold',
+      '人体检测最低置信度': 'Body detection score',
+      '连续拍摄最大间隔（张）': 'Max continuous-shot gap (photos)',
+      '连续补全人体外观阈值': 'Continuity appearance threshold',
+      '启用人体 ReID 辅助背影': 'Enable body ReID for back views',
+      '启用连续拍摄补全': 'Enable continuous-shot filling',
+      'ArcFace 人脸匹配阈值（0–1）：同一人物两张脸的余弦相似度最低要求；越高越严格，越不容易把相似的人误合并。': 'ArcFace match threshold (0–1): minimum cosine similarity between two faces of the same person. Higher is stricter and reduces false merges.',
+      'ArcFace 人脸检测最低置信度（0–1）：低于该值的脸会被忽略；越高只保留更可靠、更清晰的正脸。': 'ArcFace detection score (0–1): faces below this confidence are ignored. Higher keeps only more reliable, clearer frontal faces.',
+      '最小人脸尺寸（像素）：人脸框短边小于该值时不参与识别；合影中的小脸可适当调低。': 'Minimum face size (pixels): face boxes with a shorter side below this are ignored. Lower it for small faces in group photos.',
+      '人体 ReID 匹配阈值（0–1）：根据衣着、体态等人体外观把无脸/背影关联到人物的余弦相似度最低要求；越高越严格。': 'Body ReID match threshold (0–1): minimum cosine similarity for linking a faceless or back-view body to a person by clothing and body appearance. Higher is stricter.',
+      '人体检测最低置信度（0–1）：低于该值的人体框不会用于 ReID 匹配；越高越保守。': 'Body detection score (0–1): person boxes below this confidence are not used for ReID. Higher is more conservative.',
+      '连续拍摄最大间隔（张）：同一人物前后两个 ArcFace 人脸锚点之间，最多尝试补全多少张中间照片；超过则不做连续推断。': 'Max continuous-shot gap (photos): maximum number of intermediate photos to fill between two ArcFace anchors of the same person. Larger gaps are not inferred.',
+      '连续补全人体外观阈值（0–1）：在前后人脸锚点之间推断中间背影时使用的较低人体相似度下限；越低越积极，也更容易误关联。': 'Continuity appearance threshold (0–1): lower body-similarity floor used to fill intermediate back views between face anchors. Lower is more aggressive and more error-prone.',
+      '人物分组只在本机运行 ArcFace；人脸较小时可降低最小尺寸，误合并较多时可提高人脸匹配阈值。': 'People grouping runs ArcFace locally. Lower the minimum size for small faces; raise the ArcFace match threshold if different people are merged.',
+      '根据衣着与体态等人体外观，把无脸或背影照片关联到 ArcFace 已建立的人物。没有正脸锚点的背影会归入临时的背影人物组。': 'Links faceless or back-view photos to ArcFace identities using body appearance such as clothing and shape. Back views with no facial anchor become provisional body-only groups.',
+      '同一人物在前后照片都通过 ArcFace 确认、且中间没有其他人脸冲突时，可用较低的外观阈值补全中间背影，并标记为“连续拍摄推断”。': 'When the same person is confirmed by ArcFace before and after a gap without conflicting faces, a lower appearance threshold can fill intermediate back views, marked as continuous-shot inference.',
+      'ArcFace 与人体 ReID 的相似度阈值、置信度和连续补全外观阈值必须为 0–1 的数值。': 'ArcFace and body ReID similarity, confidence, and continuity appearance values must be numbers from 0 to 1.',
+      '最小人脸尺寸必须为 8–1024 的整数。': 'Minimum face size must be an integer from 8 to 1024.',
+      '连续拍摄最大间隔必须为 1–100 的整数。': 'Maximum continuous-shot gap must be an integer from 1 to 100.',
+      '正在准备人物分组…': 'Preparing people grouping…',
+      '正在分析人物': 'Analyzing people',
+      '取消人物分组': 'Cancel people grouping',
+      '所有识别都在本机运行，照片不会上传。': 'All recognition runs locally; photos are never uploaded.',
+      'ArcFace 用于人脸身份，人体 ReID 用于背影辅助；完成后会显示人物卡片。': 'ArcFace identifies faces and body ReID assists with back views. Person cards appear when finished.',
+      '开始人物分组': 'Start people grouping',
+      '人物分组环境未就绪': 'People grouping runtime is not ready',
+      '当前参数：ArcFace ≥{face}，人脸检测 ≥{det}，最小人脸 {size}px，人体 ReID ≥{body}，连续补全最多 {gap} 张': 'Current parameters: ArcFace ≥{face}, face detection ≥{det}, minimum face {size}px, body ReID ≥{body}, continuity up to {gap} photos',
+      '当前参数：ArcFace ≥{face}，人脸检测 ≥{det}，最小人脸 {size}px；人体 ReID 背影辅助已关闭': 'Current parameters: ArcFace ≥{face}, face detection ≥{det}, minimum face {size}px; body ReID assistance is off',
+      '在本机用 ArcFace 识别人脸，并用人体 ReID 辅助识别背影和无脸照片；所有推理均在本地进行，不上传照片。': 'Recognize faces locally with ArcFace and use body ReID to assist with back views and faceless photos. All inference is local; no photo is uploaded.',
+      '正在检查人物分组环境…': 'Checking the people grouping runtime…',
+      '人物分组环境未就绪。': 'The people grouping runtime is not ready.',
+      '缺少：': 'Missing:',
+      '模型目录：': 'Model directory:',
+      '本地 ArcFace 与人体 ReID 已就绪。': 'Local ArcFace and body ReID are ready.',
+      '调整识别参数…': 'Adjust recognition settings…',
+      '同一人物可以在多张照片中重复出现；合影会同时归入出现的各个人物。点击人物卡片可选中该人物的全部照片。': 'The same person can appear in many photos, and group photos belong to every person in them. Click a person card to select all photos of that person.',
+      '发现 {people} 位人物，涉及 {photos} 张照片。': 'Found {people} people across {photos} photos.',
+      '其中 {count} 组只有背影/无正脸。': '{count} are provisional back-view/no-face groups.',
+      '连续拍摄推断补全 {count} 张。': 'Continuous-shot inference filled {count} photos.',
+      '选中该人物的 {count} 张照片': 'Select the {count} photos of this person',
+      '{count} 张照片': '{count} photos',
+      '仅背影/无正脸': 'Back view only / no face',
+      '含连续拍摄推断': 'Includes continuous-shot inference',
+      '当前没有识别到可分组的人物。': 'No groupable people were recognized in this folder.',
+      '尚未进行人物分组。点击下方“开始人物分组”。': 'People grouping has not been run yet. Click “Start people grouping” below.',
+      '有 {count} 张图片分析失败，已跳过。': '{count} photos could not be analyzed and were skipped.',
+      '没有可选中的人物照片。': 'No photos are available to select for this person.',
+      '已选中该人物的 {count} 张照片。': 'Selected the {count} photos of this person.',
+      '已取消人物分组。': 'People grouping cancelled.',
+      '人物分组失败': 'People grouping failed',
+      '人物分组已结束，但当前文件夹已改变。': 'People grouping finished, but the current folder has changed.',
+      '人物分组完成：发现 {count} 位人物。': 'People grouping finished: {count} people found.',
       '使用 DeepSeek Flash 自动对比并选出最佳图片': 'Use DeepSeek Flash to compare images and automatically pick the best ones',
       '单次对比的图片数量': 'Images per comparison',
       '需要选中的图片数量（默认为选中组数）': 'Images to select (defaults to selected group count)',
@@ -425,6 +502,28 @@ window.__ModuleLoader__.load({
       return String(Number(Number(value).toFixed(4)))
     }
 
+    function normalizeFaceGrouping(value) {
+      const source = value && typeof value === 'object' ? value : {}
+      const integer = (key, low, high) => (
+        Number.isInteger(source[key]) && source[key] >= low && source[key] <= high ? source[key] : DEFAULT_FACE_GROUPING[key]
+      )
+      const number = (key, low, high) => (
+        typeof source[key] === 'number' && Number.isFinite(source[key]) && source[key] >= low && source[key] <= high ? source[key] : DEFAULT_FACE_GROUPING[key]
+      )
+      const boolean = (key) => typeof source[key] === 'boolean' ? source[key] : DEFAULT_FACE_GROUPING[key]
+      return {
+        faceThreshold: number('faceThreshold', 0, 1),
+        faceDetScore: number('faceDetScore', 0, 1),
+        minFaceSize: integer('minFaceSize', 8, 1024),
+        bodyEnabled: boolean('bodyEnabled'),
+        bodyReidThreshold: number('bodyReidThreshold', 0, 1),
+        bodyDetScore: number('bodyDetScore', 0, 1),
+        continuityEnabled: boolean('continuityEnabled'),
+        continuityMaxGap: integer('continuityMaxGap', 1, 100),
+        continuityThreshold: number('continuityThreshold', 0, 1),
+      }
+    }
+
     function readPrefs() {
       try {
         const raw = window.localStorage.getItem(PREFS_KEY)
@@ -435,6 +534,7 @@ window.__ModuleLoader__.load({
             ...DEFAULT_PREFS, ...parsed,
             groupingTier: validGroupingTier(parsed.groupingTier),
             groupingTiers: normalizeGroupingTiers(fromCurrentPrefs ? parsed.groupingTiers : undefined),
+            faceGrouping: normalizeFaceGrouping(parsed.faceGrouping),
             aiBatchSize: Number.isInteger(parsed.aiBatchSize) && parsed.aiBatchSize >= 1 && parsed.aiBatchSize <= 600
               ? parsed.aiBatchSize : DEFAULT_PREFS.aiBatchSize,
           }
@@ -442,7 +542,7 @@ window.__ModuleLoader__.load({
           if (!parsed.prefsVersion) {
             if (Number(parsed.previewEdge) === 768) merged.previewEdge = 1280
           }
-          merged.prefsVersion = 4
+          merged.prefsVersion = 5
           return merged
         }
       } catch { /* ignore corrupted local preferences */ }
@@ -983,7 +1083,7 @@ window.__ModuleLoader__.load({
 .pc-btn.ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
 .pc-icon-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .pc-icon-btn:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l1); }
-.pc-btn:focus-visible, .pc-icon-btn:focus-visible, .pc-input:focus-visible, .pc-select:focus-visible, .pc-tile:focus-visible, .pc-checkbox input:focus-visible, .pc-tier-option:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.pc-btn:focus-visible, .pc-icon-btn:focus-visible, .pc-input:focus-visible, .pc-select:focus-visible, .pc-tile:focus-visible, .pc-checkbox input:focus-visible, .pc-tier-option:focus-visible, .pc-tab:focus-visible, .pc-person-card:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .pc-input, .pc-select { height: 32px; min-width: 0; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); outline: none; }
 .pc-input:hover, .pc-select:hover { border-color: var(--dsw-alias-label-secondary); }
 .pc-input:focus, .pc-select:focus { border-color: var(--dsw-alias-brand-primary); }
@@ -1107,6 +1207,20 @@ window.__ModuleLoader__.load({
 .pc-tier-fields .pc-field { gap: 3px; }
 .pc-tier-fields .pc-label { font-size: 11px; }
 .pc-tier-fields .pc-input { width: 100%; height: 30px; padding: 0 7px; }
+.pc-face-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pc-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.pc-tab { position: relative; min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; font-weight: 550; }
+.pc-tab:hover { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
+.pc-tab.is-active { color: var(--dsw-alias-brand-primary); font-weight: 700; }
+.pc-tab.is-active::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--dsw-alias-brand-primary); }
+.pc-people-summary { padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 1.55; }
+.pc-person-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; align-items: start; }
+.pc-person-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; padding: 0 0 8px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l2); border-radius: 11px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.pc-person-card:hover { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); }
+.pc-person-cover { display: block; width: 100%; height: 118px; object-fit: cover; background: var(--dsw-alias-bg-base); }
+.pc-person-name { max-width: 100%; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 650; }
+.pc-person-count { padding: 0 8px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.pc-person-badge { margin: 0 8px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); color: var(--dsw-alias-label-secondary); font-size: 10px; line-height: 1.5; }
 .pc-coverage-status { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-coverage-status.is-covered { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-success-primary); }
 .pc-coverage-status.is-uncovered { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); }
@@ -1143,6 +1257,7 @@ window.__ModuleLoader__.load({
   .pc-single-editor { flex: 0 0 auto; width: 100%; border-left: 0; border-top: 1px solid var(--dsw-alias-border-l1); overflow: visible; }
   .pc-tier-grid { grid-template-columns: 1fr; }
   .pc-tier-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pc-face-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 `
     // </style>
@@ -2157,6 +2272,16 @@ window.__ModuleLoader__.load({
           correlationThreshold: String(normalized[id].correlationThreshold),
         }]))
       })
+      const [faceInputs, setFaceInputs] = useState(() => {
+        const normalized = normalizeFaceGrouping(prefs.faceGrouping)
+        return {
+          faceThreshold: String(normalized.faceThreshold), faceDetScore: String(normalized.faceDetScore),
+          minFaceSize: String(normalized.minFaceSize), bodyEnabled: normalized.bodyEnabled,
+          bodyReidThreshold: String(normalized.bodyReidThreshold), bodyDetScore: String(normalized.bodyDetScore),
+          continuityEnabled: normalized.continuityEnabled, continuityMaxGap: String(normalized.continuityMaxGap),
+          continuityThreshold: String(normalized.continuityThreshold),
+        }
+      })
       const [refreshing, setRefreshing] = useState(false)
       const [error, setError] = useState('')
       const python = status && status.python ? status.python : null
@@ -2164,6 +2289,16 @@ window.__ModuleLoader__.load({
       const updateTierInput = (id, field, value) => {
         setTierInputs((prev) => ({ ...prev, [id]: { ...prev[id], [field]: value } }))
       }
+      const updateFaceInput = (field, value) => setFaceInputs((prev) => ({ ...prev, [field]: value }))
+      const faceField = (key, label, help, min, max, step, integer = false) => h('label', {
+        className: 'pc-field', title: tr(help),
+      },
+      h('span', { className: 'pc-label' }, tr(label)),
+      h('input', {
+        className: 'pc-input', type: 'number', inputMode: integer ? 'numeric' : 'decimal', min, max, step,
+        value: faceInputs[key], 'aria-label': tr(label), title: tr(help),
+        onChange: (event) => updateFaceInput(key, event.target.value),
+      }))
       const refresh = async () => {
         setRefreshing(true)
         try { await onRefreshStatus(true) } finally { setRefreshing(false) }
@@ -2211,12 +2346,36 @@ window.__ModuleLoader__.load({
             correlationThreshold: Number(correlation.toFixed(4)),
           }
         }
+        const faceRatio = (key) => {
+          const text = String(faceInputs[key]).trim()
+          const value = Number(text)
+          return text && Number.isFinite(value) && value >= 0 && value <= 1 ? value : NaN
+        }
+        const faceGrouping = {
+          faceThreshold: faceRatio('faceThreshold'), faceDetScore: faceRatio('faceDetScore'),
+          minFaceSize: Number(faceInputs.minFaceSize), bodyEnabled: faceInputs.bodyEnabled === true,
+          bodyReidThreshold: faceRatio('bodyReidThreshold'), bodyDetScore: faceRatio('bodyDetScore'),
+          continuityEnabled: faceInputs.continuityEnabled === true, continuityMaxGap: Number(faceInputs.continuityMaxGap),
+          continuityThreshold: faceRatio('continuityThreshold'),
+        }
+        if ([faceGrouping.faceThreshold, faceGrouping.faceDetScore, faceGrouping.bodyReidThreshold,
+          faceGrouping.bodyDetScore, faceGrouping.continuityThreshold].some((value) => Number.isNaN(value))) {
+          setError(tr('ArcFace 与人体 ReID 的相似度阈值、置信度和连续补全外观阈值必须为 0–1 的数值。')); return
+        }
+        if (!/^\d+$/.test(String(faceInputs.minFaceSize).trim()) || !Number.isInteger(faceGrouping.minFaceSize)
+          || faceGrouping.minFaceSize < 8 || faceGrouping.minFaceSize > 1024) {
+          setError(tr('最小人脸尺寸必须为 8–1024 的整数。')); return
+        }
+        if (!/^\d+$/.test(String(faceInputs.continuityMaxGap).trim()) || !Number.isInteger(faceGrouping.continuityMaxGap)
+          || faceGrouping.continuityMaxGap < 1 || faceGrouping.continuityMaxGap > 100) {
+          setError(tr('连续拍摄最大间隔必须为 1–100 的整数。')); return
+        }
         onSave({
           previewEdge: [512, 768, 1024, 1280].includes(edge) ? edge : 1280,
           previewWorkers: previewThreads, hqWorkers: hqThreads,
           previewCacheSize: cacheCount, loadAllThumbnails: loadAll,
           exportFormat: format, exportMaxMB: maxMB.trim(), exportLongEdge: longEdge.trim(),
-          groupingTiers, aiBatchSize,
+          groupingTiers, aiBatchSize, faceGrouping,
         })
       }
       return h(Modal, {
@@ -2310,6 +2469,29 @@ window.__ModuleLoader__.load({
                     onChange: (event) => updateTierInput(meta.id, 'correlationThreshold', event.target.value),
                   })))))),
           h('div', { className: 'pc-hint' }, tr('数值调整后，下次点击“重新分组”时生效。'))),
+        h('div', { className: 'pc-section' },
+          h('div', { className: 'pc-section-title' }, tr('ArcFace 人脸识别')),
+          h('div', { className: 'pc-tier-fields pc-face-fields' },
+            faceField('faceThreshold', 'ArcFace 人脸匹配阈值', FACE_PARAM_HELP.faceThreshold, 0, 1, 0.01),
+            faceField('faceDetScore', 'ArcFace 人脸检测最低置信度', FACE_PARAM_HELP.faceDetScore, 0, 1, 0.01),
+            faceField('minFaceSize', '最小人脸尺寸（像素）', FACE_PARAM_HELP.minFaceSize, 8, 1024, 1, true)),
+          h('div', { className: 'pc-hint' }, tr('人物分组只在本机运行 ArcFace；人脸较小时可降低最小尺寸，误合并较多时可提高人脸匹配阈值。'))),
+        h('div', { className: 'pc-section' },
+          h('div', { className: 'pc-section-title' }, tr('人体 ReID 与连续拍摄补全')),
+          h('label', { className: 'pc-checkbox' },
+            h('input', { type: 'checkbox', checked: faceInputs.bodyEnabled, onChange: (event) => updateFaceInput('bodyEnabled', event.target.checked) }),
+            tr('启用人体 ReID 辅助背影')),
+          h('div', { className: 'pc-hint' }, tr('根据衣着与体态等人体外观，把无脸或背影照片关联到 ArcFace 已建立的人物。没有正脸锚点的背影会归入临时的背影人物组。')),
+          h('div', { className: 'pc-tier-fields pc-face-fields' },
+            faceField('bodyReidThreshold', '人体 ReID 匹配阈值', FACE_PARAM_HELP.bodyReidThreshold, 0, 1, 0.01),
+            faceField('bodyDetScore', '人体检测最低置信度', FACE_PARAM_HELP.bodyDetScore, 0, 1, 0.01)),
+          h('label', { className: 'pc-checkbox' },
+            h('input', { type: 'checkbox', checked: faceInputs.continuityEnabled, onChange: (event) => updateFaceInput('continuityEnabled', event.target.checked) }),
+            tr('启用连续拍摄补全')),
+          h('div', { className: 'pc-hint' }, tr('同一人物在前后照片都通过 ArcFace 确认、且中间没有其他人脸冲突时，可用较低的外观阈值补全中间背影，并标记为“连续拍摄推断”。')),
+          h('div', { className: 'pc-tier-fields pc-face-fields' },
+            faceField('continuityMaxGap', '连续拍摄最大间隔（张）', FACE_PARAM_HELP.continuityMaxGap, 1, 100, 1, true),
+            faceField('continuityThreshold', '连续补全人体外观阈值', FACE_PARAM_HELP.continuityThreshold, 0, 1, 0.01))),
         h('div', { className: 'pc-section' },
           h('div', { className: 'pc-section-title' }, tr('图像服务')),
           !status ? h('div', { className: 'pc-hint' }, tr('正在处理…')) : !status.ok ? h('div', { className: 'pc-error', role: 'alert' }, status.error || tr('未找到 Python 或 Pillow。请安装 Python 3.10+ 与 Pillow，或在插件配置里设置 pythonPath。')) : h(React.Fragment, null,
@@ -2630,18 +2812,58 @@ window.__ModuleLoader__.load({
         h('div', { className: 'pc-hint' }, tr('完成后会按组显示横线与分组复选框，并重新加载已选中的图片。'))))
     }
 
-    function GroupingDialog({ imageCount, savedGroupCount, selectedTier, tiers, onClose, onUseSaved, onRegroup, onOpenSettings }) {
-      const normalizedTiers = normalizeGroupingTiers(tiers)
-      const [tierId, setTierId] = useState(() => validGroupingTier(selectedTier))
-      const selectedMeta = GROUPING_TIER_META.find((meta) => meta.id === tierId) || GROUPING_TIER_META[1]
-      const hasSaved = savedGroupCount > 0
+    function FaceGroupingProgressDialog({ job, onClose, onCancel }) {
+      const total = Math.max(0, Number(job.total) || 0)
+      const done = Math.max(0, Math.min(total || Number(job.progress) || 0, Number(job.progress) || 0))
+      const percent = total > 0 ? Math.round(clamp(done / Math.max(1, total), 0, 1) * 100) : null
+      const cancelling = job.cancelling === true
+      const message = cancelling ? tr('正在取消…') : (job.message || tr('正在准备人物分组…'))
       return h(Modal, {
-        title: tr('相似图片分组'), onClose, width: 720,
+        title: tr('正在分析人物'), onClose, width: 580,
         footer: h(React.Fragment, null,
-          h('button', { type: 'button', className: 'pc-btn', disabled: !hasSaved, onClick: onUseSaved }, icon('refresh', 14), tr('使用上次分组')),
-          h('button', { type: 'button', className: 'pc-btn primary', disabled: imageCount === 0, onClick: () => onRegroup(tierId) }, icon('group', 14), tr('重新分组'))),
+          h('button', { type: 'button', className: 'pc-btn', disabled: cancelling, onClick: onCancel }, cancelling ? tr('正在取消…') : tr('取消人物分组')),
+          h('button', { type: 'button', className: 'pc-btn primary', onClick: onClose }, tr('后台运行'))),
       },
       h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-cover-warning' }, icon('info', 16), h('span', null,
+          tr('所有识别都在本机运行，照片不会上传。'))),
+        h('div', { className: 'pc-group-progress' },
+          h('div', {
+            className: 'pc-progress' + (total > 0 ? '' : ' indeterminate'), role: 'progressbar',
+            'aria-valuemin': 0, 'aria-valuemax': total || 100, 'aria-valuenow': total > 0 ? done : undefined,
+          }, h('span', { style: { width: total > 0 ? percent + '%' : '35%' } })),
+          h('div', { className: 'pc-group-progress-meta' },
+            h('span', null, message),
+            h('span', null, total > 0 ? tr('{done} / {total} · {percent}%', { done, total, percent }) : tr('正在准备…')))),
+        h('div', { className: 'pc-hint' }, tr('ArcFace 用于人脸身份，人体 ReID 用于背影辅助；完成后会显示人物卡片。'))))
+    }
+
+    function GroupingDialog({
+      folder, imageCount, savedGroupCount, selectedTier, tiers, faceResult = null, faceStatus = null, faceParams,
+      onClose, onUseSaved, onRegroup, onOpenSettings, onStartPeople, onSelectPerson, initialTab = 'people',
+    }) {
+      const normalizedTiers = normalizeGroupingTiers(tiers)
+      const normalizedFaceParams = normalizeFaceGrouping(faceParams)
+      const [tierId, setTierId] = useState(() => validGroupingTier(selectedTier))
+      const [activeTab, setActiveTab] = useState(() => initialTab === 'similar' ? 'similar' : 'people')
+      const selectedMeta = GROUPING_TIER_META.find((meta) => meta.id === tierId) || GROUPING_TIER_META[1]
+      const hasSaved = savedGroupCount > 0
+      const peopleGroups = faceResult && Array.isArray(faceResult.groups) ? faceResult.groups : []
+      const peopleStats = faceResult && faceResult.stats ? faceResult.stats : null
+      const faceReady = faceStatus && faceStatus.available === true
+      const missingFaceItems = faceStatus ? [...(faceStatus.missingDependencies || []), ...(faceStatus.missingModels || [])] : []
+      const tabs = [
+        { id: 'people', label: '人物分组' },
+        { id: 'similar', label: '相似分组' },
+      ]
+      const peopleFooter = h('button', {
+        type: 'button', className: 'pc-btn primary', disabled: imageCount === 0 || !faceReady || typeof onStartPeople !== 'function',
+        title: faceReady ? '' : tr('人物分组环境未就绪'), onClick: onStartPeople,
+      }, icon('group', 14), tr('开始人物分组'))
+      const similarFooter = h(React.Fragment, null,
+        h('button', { type: 'button', className: 'pc-btn', disabled: !hasSaved, onClick: onUseSaved }, icon('refresh', 14), tr('使用上次分组')),
+        h('button', { type: 'button', className: 'pc-btn primary', disabled: imageCount === 0, onClick: () => onRegroup(tierId) }, icon('group', 14), tr('重新分组')))
+      const similarPanel = h('div', { className: 'pc-form', role: 'tabpanel' },
         h('div', { className: 'pc-field' },
           h('span', { className: 'pc-label' }, tr('选择相似度档位')),
           h('div', { className: 'pc-tier-grid', role: 'group', 'aria-label': tr('选择相似度档位') },
@@ -2666,7 +2888,67 @@ window.__ModuleLoader__.load({
           : tr('当前文件夹还没有已保存的分组结果。')),
         h('div', { className: 'pc-cover-warning' }, tr('将对当前文件夹的全部 {count} 张图片按“{tier}”重新计算；已有分组（包括手动调整）会被替换。', {
           count: imageCount, tier: tr(selectedMeta.label),
-        }))))
+        })))
+      const faceSummary = normalizedFaceParams.bodyEnabled
+        ? tr('当前参数：ArcFace ≥{face}，人脸检测 ≥{det}，最小人脸 {size}px，人体 ReID ≥{body}，连续补全最多 {gap} 张', {
+          face: formatTierNumber(normalizedFaceParams.faceThreshold), det: formatTierNumber(normalizedFaceParams.faceDetScore),
+          size: normalizedFaceParams.minFaceSize, body: formatTierNumber(normalizedFaceParams.bodyReidThreshold),
+          gap: normalizedFaceParams.continuityMaxGap,
+        })
+        : tr('当前参数：ArcFace ≥{face}，人脸检测 ≥{det}，最小人脸 {size}px；人体 ReID 背影辅助已关闭', {
+          face: formatTierNumber(normalizedFaceParams.faceThreshold), det: formatTierNumber(normalizedFaceParams.faceDetScore),
+          size: normalizedFaceParams.minFaceSize,
+        })
+      const peoplePanel = h('div', { className: 'pc-form', role: 'tabpanel' },
+        h('div', { className: 'pc-hint' }, tr('在本机用 ArcFace 识别人脸，并用人体 ReID 辅助识别背影和无脸照片；所有推理均在本地进行，不上传照片。')),
+        faceStatus === null
+          ? h('div', { className: 'pc-hint' }, tr('正在检查人物分组环境…'))
+          : !faceReady
+            ? h('div', { className: 'pc-error', role: 'alert' },
+              tr('人物分组环境未就绪。') + (faceStatus.error ? ' ' + faceStatus.error : '') +
+              (missingFaceItems.length ? ' ' + tr('缺少：') + ' ' + missingFaceItems.join('、') : '') +
+              (faceStatus.modelDir ? ' ' + tr('模型目录：') + ' ' + faceStatus.modelDir : ''))
+            : h('div', { className: 'pc-hint' }, tr('本地 ArcFace 与人体 ReID 已就绪。')),
+        h('div', { className: 'pc-row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
+          h('div', { className: 'pc-hint' }, faceSummary),
+          h('button', { type: 'button', className: 'pc-btn small', onClick: onOpenSettings }, icon('settings', 14), tr('调整识别参数…'))),
+        h('div', { className: 'pc-hint' }, tr('同一人物可以在多张照片中重复出现；合影会同时归入出现的各个人物。点击人物卡片可选中该人物的全部照片。')),
+        peopleStats ? h('div', { className: 'pc-people-summary' },
+          tr('发现 {people} 位人物，涉及 {photos} 张照片。', { people: peopleStats.peopleCount || peopleGroups.length, photos: peopleStats.photosWithPeople || 0 }) +
+          (peopleStats.provisionalCount ? ' ' + tr('其中 {count} 组只有背影/无正脸。', { count: peopleStats.provisionalCount }) : '') +
+          (peopleStats.continuityAssignments ? ' ' + tr('连续拍摄推断补全 {count} 张。', { count: peopleStats.continuityAssignments }) : '')) : null,
+        peopleGroups.length > 0
+          ? h('div', { className: 'pc-person-grid' }, peopleGroups.map((group) => {
+            const coverName = group.cover && group.cover.name ? group.cover.name : group.photos[0]
+            const hasContinuity = group.evidence && Object.values(group.evidence).some((entry) => Array.isArray(entry.methods) && entry.methods.includes('continuity'))
+            return h('button', {
+              key: group.id || group.name, type: 'button', className: 'pc-person-card',
+              title: tr('选中该人物的 {count} 张照片', { count: group.photos.length }),
+              onClick: () => onSelectPerson(group.photos),
+            },
+            h('img', { className: 'pc-person-cover', src: apiUrl('/thumb', { folder, name: coverName, edge: 256 }), alt: '', loading: 'lazy' }),
+            h('span', { className: 'pc-person-name' }, group.name),
+            h('span', { className: 'pc-person-count' }, tr('{count} 张照片', { count: group.photos.length })),
+            group.provisional ? h('span', { className: 'pc-person-badge' }, tr('仅背影/无正脸')) : null,
+            hasContinuity ? h('span', { className: 'pc-person-badge' }, tr('含连续拍摄推断')) : null)
+          }))
+          : faceResult
+            ? h('div', { className: 'pc-hint' }, tr('当前没有识别到可分组的人物。'))
+            : h('div', { className: 'pc-hint' }, tr('尚未进行人物分组。点击下方“开始人物分组”。')),
+        faceResult && Array.isArray(faceResult.failed) && faceResult.failed.length > 0
+          ? h('div', { className: 'pc-hint' }, tr('有 {count} 张图片分析失败，已跳过。', { count: faceResult.failed.length }))
+          : null)
+      return h(Modal, {
+        title: tr('图片分组'), onClose, width: activeTab === 'people' ? 840 : 720,
+        footer: activeTab === 'people' ? peopleFooter : similarFooter,
+      },
+      h('div', { className: 'pc-form' },
+        h('div', { className: 'pc-tabs', role: 'tablist', 'aria-label': tr('分组类型') },
+          tabs.map((tab) => h('button', {
+            key: tab.id, type: 'button', role: 'tab', className: 'pc-tab' + (activeTab === tab.id ? ' is-active' : ''),
+            'aria-selected': activeTab === tab.id, onClick: () => setActiveTab(tab.id),
+          }, tr(tab.label)))),
+        activeTab === 'people' ? peoplePanel : similarPanel))
     }
 
     function OutcomeModal({ outcome, onClose, onOpenFolder, onReveal }) {
@@ -2798,6 +3080,9 @@ window.__ModuleLoader__.load({
       const [aiSelectPhoto, setAiSelectPhoto] = useState([])
       const aiSelectPhotoRef = useRef([])
       aiSelectPhotoRef.current = aiSelectPhoto
+      const [faceGroups, setFaceGroups] = useState(null)
+      const faceGroupsRef = useRef(null)
+      faceGroupsRef.current = faceGroups
       const [groupsVisible, setGroupsVisible] = useState(false)
       const groupsVisibleRef = useRef(false)
       groupsVisibleRef.current = groupsVisible
@@ -2841,6 +3126,10 @@ window.__ModuleLoader__.load({
       const [aiProgressOpen, setAiProgressOpen] = useState(false)
       const aiProgressOpenRef = useRef(false)
       aiProgressOpenRef.current = aiProgressOpen
+      const [faceProgressOpen, setFaceProgressOpen] = useState(false)
+      const faceProgressOpenRef = useRef(false)
+      faceProgressOpenRef.current = faceProgressOpen
+      const [faceStatus, setFaceStatus] = useState(null)
       const pendingGroupFocusRef = useRef(null)
       const [toast, setToast] = useState(null)
       const gridRef = useRef(null)
@@ -2884,6 +3173,18 @@ window.__ModuleLoader__.load({
         } finally { setStatusLoading(false) }
       }, [])
       useEffect(() => { void refreshStatus(false) }, [refreshStatus])
+      const refreshFaceStatus = useCallback(async () => {
+        try {
+          const data = await api('/face-status')
+          const info = data && data.face ? data.face : { available: false, error: '无法读取人物分组环境' }
+          setFaceStatus(info)
+          return info
+        } catch (error) {
+          const failed = { available: false, error: error.message || String(error), missingDependencies: [], missingModels: [] }
+          setFaceStatus(failed)
+          return failed
+        }
+      }, [])
       useEffect(() => {
         loader.configure({
           previewWorkers: prefs.previewWorkers,
@@ -2922,6 +3223,9 @@ window.__ModuleLoader__.load({
           const savedAiSelection = data.grouping && Array.isArray(data.grouping.AiSelectPhoto) ? data.grouping.AiSelectPhoto : []
           setAiSelectPhoto(savedAiSelection)
           aiSelectPhotoRef.current = savedAiSelection
+          const savedFaceGroups = data.grouping && data.grouping.FaceGroups ? data.grouping.FaceGroups : null
+          setFaceGroups(savedFaceGroups)
+          faceGroupsRef.current = savedFaceGroups
           setGroupsVisible(loaded.groups.length > 0)
           groupsVisibleRef.current = loaded.groups.length > 0
           setCounts(data.counts || { common: 0, raw: 0 })
@@ -2991,6 +3295,9 @@ window.__ModuleLoader__.load({
           const savedAiSelection = data.grouping && Array.isArray(data.grouping.AiSelectPhoto) ? data.grouping.AiSelectPhoto : []
           setAiSelectPhoto(savedAiSelection)
           aiSelectPhotoRef.current = savedAiSelection
+          const savedFaceGroups = data.grouping && data.grouping.FaceGroups ? data.grouping.FaceGroups : null
+          setFaceGroups(savedFaceGroups)
+          faceGroupsRef.current = savedFaceGroups
           setGroupsVisible(loaded.groups.length > 0)
           groupsVisibleRef.current = loaded.groups.length > 0
           setCounts(data.counts || { common: 0, raw: 0 })
@@ -3090,6 +3397,25 @@ window.__ModuleLoader__.load({
           return false
         }
       }, [applyAiSelection, notify])
+      const selectPersonPhotos = useCallback((names) => {
+        const knownNames = new Set(imagesRef.current.map((item) => item.name))
+        const chosen = (Array.isArray(names) ? names : []).filter((name) => knownNames.has(name))
+        if (chosen.length === 0) {
+          notify(tr('没有可选中的人物照片。'), 'info')
+          return false
+        }
+        const next = new Set(chosen)
+        setSelected(next)
+        selectedRef.current = next
+        queryOverrideRef.current = null
+        const lastChosen = chosen[chosen.length - 1]
+        setLastClicked(lastChosen)
+        lastClickedRef.current = lastChosen
+        setGroupAssignMode(false)
+        setModal(null)
+        notify(tr('已选中该人物的 {count} 张照片。', { count: chosen.length }), 'info')
+        return true
+      }, [notify])
       const submitMatch = useCallback(async () => {
         if (!folderRef.current) { notify(tr('请先打开图片文件夹。'), 'info'); return }
         try {
@@ -3242,6 +3568,17 @@ window.__ModuleLoader__.load({
         if (!ok) setGroupingOpen(false)
       }, [notify, startJob, updatePrefs])
 
+      const startFaceGrouping = useCallback(async () => {
+        const allImages = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
+        if (allImages.length === 0) { notify(tr('请先打开包含图片的文件夹。'), 'info'); return }
+        if (jobRef.current || startingJobRef.current) { notify(tr('已有任务正在进行，请稍候。'), 'info'); return }
+        const params = normalizeFaceGrouping(prefsRef.current.faceGrouping)
+        setModal(null)
+        setFaceProgressOpen(true)
+        const ok = await startJob('face-grouping', { folder: folderRef.current, total: allImages.length, params })
+        if (!ok) setFaceProgressOpen(false)
+      }, [notify, startJob])
+
       const cancelGroupView = useCallback(() => {
         const plain = plainImagesRef.current.length ? plainImagesRef.current : imagesRef.current
         setImages(plain)
@@ -3262,6 +3599,9 @@ window.__ModuleLoader__.load({
           const savedAiSelection = Array.isArray(data.AiSelectPhoto) ? data.AiSelectPhoto : []
           setAiSelectPhoto(savedAiSelection)
           aiSelectPhotoRef.current = savedAiSelection
+          const savedFaceGroups = data.FaceGroups || null
+          setFaceGroups(savedFaceGroups)
+          faceGroupsRef.current = savedFaceGroups
           if (loaded.groups.length === 0) { notify(tr('没有可显示的分组。'), 'info'); return }
           setGroupAssignMode(false)
           pendingGroupFocusRef.current = { top: 0 }
@@ -3318,6 +3658,10 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (job && job.type === 'ai-selection') setAiProgressOpen(true)
+      }, [job && job.id])
+
+      useEffect(() => {
+        if (job && job.type === 'face-grouping') setFaceProgressOpen(true)
       }, [job && job.id])
 
       useEffect(() => {
@@ -3381,6 +3725,29 @@ window.__ModuleLoader__.load({
             if (Array.isArray(result.failed) && result.failed.length > 0) {
               notify(tr('有 {count} 张图片读取失败，已各自单独分组。', { count: result.failed.length }), 'info')
             }
+            return
+          }
+          if (current.type === 'face-grouping') {
+            jobRef.current = null
+            setJob(null)
+            setFaceProgressOpen(false)
+            if (current.status === 'cancelled') {
+              notify(tr('已取消人物分组。'), 'info')
+              return
+            }
+            if (current.status === 'error') {
+              setOutcome({ kind: current.type, error: current.error || tr('人物分组失败') })
+              return
+            }
+            const result = current.result || {}
+            if (result.folder && result.folder !== folderRef.current) {
+              notify(tr('人物分组已结束，但当前文件夹已改变。'), 'info')
+              return
+            }
+            setFaceGroups(result)
+            faceGroupsRef.current = result
+            const peopleCount = Array.isArray(result.groups) ? result.groups.length : 0
+            notify(tr('人物分组完成：发现 {count} 位人物。', { count: peopleCount }), 'info')
             return
           }
           if (current.type === 'ai-selection') {
@@ -3696,7 +4063,7 @@ window.__ModuleLoader__.load({
       }, [notify, requireSelection, startJob])
 
       const handleKeyDown = (event) => {
-        if (modalRef.current || groupingOpenRef.current || aiProgressOpenRef.current) return
+        if (modalRef.current || groupingOpenRef.current || aiProgressOpenRef.current || faceProgressOpenRef.current) return
         const target = event.target
         const tag = target && target.tagName ? target.tagName : ''
         const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)
@@ -3747,10 +4114,10 @@ window.__ModuleLoader__.load({
       const groupedView = groupsVisible && hasSavedGroups
       const canEditGroups = groupedView && allImagesGrouped && selected.size > 0 && job === null && !loadingFolder
       const groupingDisabled = images.length === 0 || job !== null || loadingFolder
-      const groupingButtonLabel = groupedView ? tr('关闭分组') : tr('相似图片分组…')
+      const groupingButtonLabel = groupedView ? tr('关闭分组') : tr('图片分组…')
       const groupingButtonTitle = groupedView
         ? tr('关闭当前分组视图；分组记录仍保留在 dsh-photo-view-and-selector-output.json 中')
-        : tr('打开相似图片分组对话框，可使用上次分组或重新分组')
+        : tr('打开图片分组对话框，可选择人物分组或相似分组')
       const metrics = buildGridLayout(zoomIndex, viewport.w, images, layoutGroups, placeholder, singleOffsetX, placeholderSection)
       const fullQualityMode = metrics.cols === 1
       const layoutOverscan = Math.max(120, metrics.tile * 2)
@@ -3915,7 +4282,7 @@ window.__ModuleLoader__.load({
               type: 'button', className: 'pc-btn small', title: groupingButtonTitle, disabled: groupingDisabled,
               onClick: () => {
                 if (groupedView) cancelGroupView()
-                else setModal({ type: 'grouping' })
+                else { setModal({ type: 'grouping' }); void refreshFaceStatus() }
               },
             }, icon('group', 14), groupingButtonLabel),
             h('button', {
@@ -3970,13 +4337,19 @@ window.__ModuleLoader__.load({
         onRefreshStatus: refreshStatus,
       }) : null,
       modal && modal.type === 'grouping' ? h(GroupingDialog, {
+        folder: folderRef.current,
         imageCount: plainImagesRef.current.length ? plainImagesRef.current.length : images.length,
         savedGroupCount: similarGroups.length,
         selectedTier: prefs.groupingTier,
         tiers: prefs.groupingTiers,
+        faceResult: faceGroups,
+        faceStatus,
+        faceParams: prefs.faceGrouping,
         onClose: () => setModal(null),
         onUseSaved: async () => { setModal(null); await showSavedGroups() },
         onRegroup: async (tierId) => { setModal(null); await startGrouping(tierId) },
+        onStartPeople: startFaceGrouping,
+        onSelectPerson: selectPersonPhotos,
         onOpenSettings: () => setModal({ type: 'settings' }),
       }) : null,
       modal && modal.type === 'target' ? h(TargetFolderDialog, {
@@ -4028,6 +4401,11 @@ window.__ModuleLoader__.load({
       job && job.type === 'grouping' && groupingOpen ? h(GroupingProgressDialog, {
         job,
         onClose: () => setGroupingOpen(false),
+        onCancel: () => { void cancelJob() },
+      }) : null,
+      job && job.type === 'face-grouping' && faceProgressOpen ? h(FaceGroupingProgressDialog, {
+        job,
+        onClose: () => setFaceProgressOpen(false),
         onCancel: () => { void cancelJob() },
       }) : null,
       modal && modal.type === 'ai-selection' ? h(AiSelectionDialog, {
@@ -4090,14 +4468,14 @@ window.__ModuleLoader__.load({
       __i18n: { EN, ZH },
       __components: {
         ViewAndSelectorPage, Modal, Tile, SingleExportDialog, SettingsDialog,
-        TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, AiSelectionDialog, GroupingDialog, OutcomeModal,
+        TargetFolderDialog, RecycleConfirmDialog, StitchDialog, BatchExportDialog, AiSelectionDialog, GroupingDialog, FaceGroupingProgressDialog, OutcomeModal,
       },
       __loader: { ImageLoadController },
       __helpers: {
         wheelScrollDelta, tileMetrics, formatPercent, buildGridLayout, layoutHitTest,
         collectVisibleTiles, collectVisibleHeaders, layoutImageRows, groupedWheelScrollTop,
         aiSelectionPeriod, aiSelectionCost, aiSelectionPlan, formatAiMoney,
-        normalizeGroupingTier, normalizeGroupingTiers, validGroupingTier,
+        normalizeGroupingTier, normalizeGroupingTiers, validGroupingTier, normalizeFaceGrouping,
       },
     }
 

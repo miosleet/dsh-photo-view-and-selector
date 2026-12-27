@@ -489,15 +489,18 @@ test('grouping tiers default to the requested strict, standard, and loose thresh
 })
 
 test('grouping uses the unified dialog and sends the selected tier to full regrouping', () => {
-  assert.match(source, /tr\('相似图片分组…'\)/)
+  assert.match(source, /tr\('图片分组…'\)/)
+  assert.match(source, /tr\('图片分组'\)/)
+  assert.match(source, /label: '人物分组'/)
+  assert.match(source, /label: '相似分组'/)
   assert.match(source, /groupedView \? tr\('关闭分组'\)/)
   assert.match(source, /tr\('使用上次分组'\)/)
   assert.match(source, /tr\('重新分组'\)/)
   assert.doesNotMatch(source, /tr\('按当前参数分组'\)/)
   assert.doesNotMatch(source, /tr\('显示分组'\)/)
   assert.doesNotMatch(source, /tr\('取消相似分组'\)/)
-  assert.match(source, /else setModal\(\{ type: 'grouping' \}\)/)
-  assert.match(source, /function GroupingDialog\(\{ imageCount, savedGroupCount/)
+  assert.match(source, /setModal\(\{ type: 'grouping' \}\); void refreshFaceStatus\(\)/)
+  assert.match(source, /function GroupingDialog\(\{[\s\S]*?faceResult = null, faceStatus = null, faceParams/)
   const startAt = source.indexOf('const startGrouping = useCallback(')
   const endAt = source.indexOf('const cancelGroupView = useCallback(', startAt)
   assert.ok(startAt >= 0 && endAt > startAt)
@@ -518,7 +521,7 @@ test('settings expose editable parameters for all three grouping tiers', () => {
   assert.match(settings, /tr\('aHash 阈值'\)/)
   assert.match(settings, /tr\('宽高比容差 \(%\)'\)/)
   assert.match(settings, /tr\('相关系数下限'\)/)
-  assert.match(settings, /groupingTiers, aiBatchSize,/)
+  assert.match(settings, /groupingTiers, aiBatchSize, faceGrouping,/)
   assert.match(settings, /title: tr\(GROUPING_PARAM_HELP\.dThreshold\)/)
   assert.match(settings, /title: tr\(GROUPING_PARAM_HELP\.aThreshold\)/)
   assert.match(settings, /title: tr\(GROUPING_PARAM_HELP\.aspectTolerance\)/)
@@ -566,10 +569,10 @@ function collectElements(node, output = []) {
 
 test('grouping dialog renders only the three concise tier options, saved-result choice, and full-regroup warning', () => {
   const { definition, fakeReact } = loadFactory()
-  const { normalizeGroupingTiers } = definition.factory(() => fakeReact).__helpers
+  const { normalizeGroupingTiers, normalizeFaceGrouping } = definition.factory(() => fakeReact).__helpers
   const tree = renderComponent('GroupingDialog', {
     imageCount: 12, savedGroupCount: 3, selectedTier: 'loose', tiers: normalizeGroupingTiers(undefined),
-    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {},
+    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {}, initialTab: 'similar',
   })
   const text = collectText(tree).join('\n')
   assert.match(text, /Strict/)
@@ -603,7 +606,7 @@ test('grouping dialog disables the saved-result action when no grouping has been
   const { normalizeGroupingTiers } = definition.factory(() => fakeReact).__helpers
   const tree = renderComponent('GroupingDialog', {
     imageCount: 2, savedGroupCount: 0, selectedTier: 'strict', tiers: normalizeGroupingTiers(undefined),
-    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {},
+    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {}, initialTab: 'similar',
   })
   const text = collectText(tree).join('\n')
   assert.match(text, /There is no saved grouping result for this folder yet\./)
@@ -613,7 +616,7 @@ test('grouping dialog disables the saved-result action when no grouping has been
 
 test('settings dialog exposes editable numeric fields for every grouping tier', () => {
   const { definition, fakeReact } = loadFactory()
-  const { normalizeGroupingTiers } = definition.factory(() => fakeReact).__helpers
+  const { normalizeGroupingTiers, normalizeFaceGrouping } = definition.factory(() => fakeReact).__helpers
   const tree = renderComponent('SettingsDialog', {
     prefs: {
       previewEdge: 1280, previewWorkers: 4, hqWorkers: 2, previewCacheSize: 80,
@@ -642,6 +645,110 @@ test('settings dialog exposes editable numeric fields for every grouping tier', 
   assert.match(field('Standard', 'Aspect tolerance (%)').props.title, /Aspect tolerance \(0–100%\).*aspect ratios/)
   assert.match(field('Loose', 'Correlation minimum').props.title, /Correlation minimum \(0–1\).*Pearson correlation/)
   assert.match(text, /shown and changed only in global Settings/)
+  assert.match(text, /ArcFace face recognition/)
+  assert.match(text, /Body ReID & continuous-shot filling/)
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'ArcFace match threshold').props.value, '0.45')
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'ArcFace detection score').props.value, '0.55')
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'Minimum face size (px)').props.value, '32')
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'Body ReID match threshold').props.value, '0.65')
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'Body detection score').props.value, '0.45')
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'Max continuous-shot gap (photos)').props.value, '5')
+  assert.equal(inputs.find((node) => node.props['aria-label'] === 'Continuity appearance threshold').props.value, '0.5')
+  assert.match(inputs.find((node) => node.props['aria-label'] === 'ArcFace match threshold').props.title, /ArcFace match threshold \(0–1\).*cosine similarity/)
+  assert.match(inputs.find((node) => node.props['aria-label'] === 'Body ReID match threshold').props.title, /Body ReID match threshold \(0–1\).*clothing and body appearance/)
+  assert.match(inputs.find((node) => node.props['aria-label'] === 'Continuity appearance threshold').props.title, /Continuity appearance threshold \(0–1\).*intermediate back views/)
+  assert.ok(inputs.filter((node) => node.props.type === 'checkbox').some((node) => node.props.checked === true))
+})
+
+test('face grouping defaults and normalization stay in sync with the host limits', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeFaceGrouping } = definition.factory(() => fakeReact).__helpers
+  assert.deepEqual(normalizeFaceGrouping(undefined), {
+    faceThreshold: 0.45, faceDetScore: 0.55, minFaceSize: 32,
+    bodyEnabled: true, bodyReidThreshold: 0.65, bodyDetScore: 0.45,
+    continuityEnabled: true, continuityMaxGap: 5, continuityThreshold: 0.50,
+  })
+  assert.deepEqual(normalizeFaceGrouping({
+    faceThreshold: 0.6, faceDetScore: 0.7, minFaceSize: 48, bodyEnabled: false,
+    bodyReidThreshold: 0.7, bodyDetScore: 0.5, continuityEnabled: false, continuityMaxGap: 9, continuityThreshold: 0.4,
+  }), {
+    faceThreshold: 0.6, faceDetScore: 0.7, minFaceSize: 48, bodyEnabled: false,
+    bodyReidThreshold: 0.7, bodyDetScore: 0.5, continuityEnabled: false, continuityMaxGap: 9, continuityThreshold: 0.4,
+  })
+  const invalid = normalizeFaceGrouping({
+    faceThreshold: 3, faceDetScore: -1, minFaceSize: 2, bodyEnabled: 'yes',
+    bodyReidThreshold: 2, bodyDetScore: 2, continuityEnabled: 1, continuityMaxGap: 0, continuityThreshold: 5,
+  })
+  assert.equal(invalid.faceThreshold, 0.45)
+  assert.equal(invalid.faceDetScore, 0.55)
+  assert.equal(invalid.minFaceSize, 32)
+  assert.equal(invalid.bodyEnabled, true)
+  assert.equal(invalid.continuityMaxGap, 5)
+  assert.equal(invalid.continuityThreshold, 0.50)
+})
+
+test('image grouping dialog has People and Similar tabs and renders clickable person cards', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers, normalizeFaceGrouping } = definition.factory(() => fakeReact).__helpers
+  let picked = null
+  const tree = renderComponent('GroupingDialog', {
+    folder: 'C:/photos', imageCount: 6, savedGroupCount: 0, selectedTier: 'standard',
+    tiers: normalizeGroupingTiers(undefined), faceParams: normalizeFaceGrouping(undefined),
+    faceStatus: { available: true, missingDependencies: [], missingModels: [] },
+    faceResult: {
+      params: normalizeFaceGrouping(undefined),
+      stats: { peopleCount: 2, photosWithPeople: 5, provisionalCount: 1, continuityAssignments: 2 },
+      groups: [
+        {
+          id: 'person-01', name: 'Alice', provisional: false, photos: ['1.jpg', '2.jpg', '3.jpg'],
+          evidence: { '1.jpg': { methods: ['face'], score: .9 }, '2.jpg': { methods: ['continuity'], score: .6 }, '3.jpg': { methods: ['body'], score: .8 } },
+          cover: { name: '1.jpg', kind: 'face' },
+        },
+        { id: 'person-02', name: 'Back view', provisional: true, photos: ['4.jpg'], evidence: { '4.jpg': { methods: ['body'], score: .8 } }, cover: { name: '4.jpg', kind: 'body' } },
+      ],
+    },
+    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {}, onStartPeople() {},
+    onSelectPerson(names) { picked = names },
+  })
+  const text = collectText(tree).join('\n')
+  assert.match(text, /People/)
+  assert.match(text, /Similar images/)
+  assert.match(text, /Local ArcFace and body ReID are ready\./)
+  assert.match(text, /Alice/)
+  assert.match(text, /3 photos/)
+  assert.match(text, /Includes continuous-shot inference/)
+  assert.match(text, /Back view only \/ no face/)
+  assert.match(text, /Found 2 people across 5 photos\./)
+  assert.match(text, /Continuous-shot inference filled 2 photos\./)
+  const buttons = collectElements(tree).filter((node) => node.type === 'button')
+  const start = buttons.find((node) => collectText(node).includes('Start people grouping'))
+  const settings = buttons.find((node) => collectText(node).join('').includes('Adjust recognition settings'))
+  const alice = buttons.find((node) => collectText(node).includes('Alice'))
+  assert.equal(start.props.disabled, false)
+  assert.equal(typeof settings.props.onClick, 'function')
+  alice.props.onClick()
+  assert.deepEqual(picked, ['1.jpg', '2.jpg', '3.jpg'])
+  const tabs = buttons.filter((node) => node.props.role === 'tab')
+  assert.deepEqual(tabs.map((node) => collectText(node).join('')), ['People', 'Similar images'])
+  assert.equal(tabs[0].props['aria-selected'], true)
+  assert.equal(tabs[1].props['aria-selected'], false)
+})
+
+test('people grouping is disabled with actionable runtime details until ArcFace and ReID are installed', () => {
+  const { definition, fakeReact } = loadFactory()
+  const { normalizeGroupingTiers, normalizeFaceGrouping } = definition.factory(() => fakeReact).__helpers
+  const tree = renderComponent('GroupingDialog', {
+    imageCount: 1, savedGroupCount: 0, selectedTier: 'standard', tiers: normalizeGroupingTiers(undefined),
+    faceParams: normalizeFaceGrouping(undefined),
+    faceStatus: { available: false, missingDependencies: ['onnxruntime'], missingModels: ['openvino/person-reidentification-retail-0270.onnx'], modelDir: 'C:/models' },
+    onClose() {}, onUseSaved() {}, onRegroup() {}, onOpenSettings() {}, onStartPeople() {}, onSelectPerson() {},
+  })
+  const text = collectText(tree).join('\n')
+  assert.match(text, /The people grouping runtime is not ready\./)
+  assert.match(text, /Missing: onnxruntime、openvino\/person-reidentification-retail-0270\.onnx/)
+  assert.match(text, /Model directory: C:\/models/)
+  const start = collectElements(tree).find((node) => node.type === 'button' && collectText(node).includes('Start people grouping'))
+  assert.equal(start.props.disabled, true)
 })
 
 test('AI selection dialog hides batch size, uses the global value, and uploads only selected images', async () => {

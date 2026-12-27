@@ -20,6 +20,9 @@ Modifications:
   - Added Host HTTP API, the photo_view_and_selector agent tool, plugin metadata, tests and docs.
   - Reused the original project's Icon.jpg as the plugin icon, resized to 256x256.
   - Preserved the original footer credit text in stitched contact sheets.
+  - Added optional local people grouping with ArcFace face embeddings, OSNet
+    body ReID and continuous-shot completion. Pretrained model weights are
+    downloaded separately and are not included in this repository or npm package.
 
 The icon and any SQL/text derived from the original project remain subject to the original
 license and attribution. No commercial use is permitted without separate permission from

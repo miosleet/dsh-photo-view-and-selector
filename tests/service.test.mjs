@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   ViewAndSelectorService, API_PREFIX, MUTATION_HEADER, GROUP_FILE_NAME, LEGACY_GROUP_FILE_NAME, AI_SELECTION_KEY,
-  buildAiSelectionPlan, parseAiRanking,
+  FACE_GROUPING_KEY, buildAiSelectionPlan, parseAiRanking, parseFaceGroupingParams,
 } from '../lib/service.js'
 
 const hooks = (signal = new AbortController().signal) => ({ signal, progress() {} })
@@ -221,6 +221,11 @@ test('HTTP API enforces same-origin mutation guard and serves jobs', async () =>
     assert.equal(status.ok, true)
     assert.equal(status.python.ok, true)
     assert.ok(status.python.pillow)
+    const faceStatus = await fetch(`${base}/face-status`).then((r) => r.json())
+    assert.equal(faceStatus.ok, true)
+    assert.equal(typeof faceStatus.face.available, 'boolean')
+    assert.ok(Array.isArray(faceStatus.face.missingDependencies))
+    assert.ok(Array.isArray(faceStatus.face.missingModels))
 
     // 缩略图接口对真图片可用（用项目自带 icon 作只读源）。
     const icon = path.resolve('icon.jpg')
@@ -286,6 +291,78 @@ test('grouping validates tier parameters before creating a job', () => {
   }
 })
 
+test('face grouping validates ArcFace, body ReID, and continuity parameters', () => {
+  const defaults = parseFaceGroupingParams({})
+  assert.deepEqual(defaults, {
+    faceThreshold: 0.45, faceDetScore: 0.55, minFaceSize: 32, bodyEnabled: true,
+    bodyReidThreshold: 0.65, bodyDetScore: 0.45, continuityEnabled: true,
+    continuityMaxGap: 5, continuityThreshold: 0.50,
+  })
+  assert.deepEqual(parseFaceGroupingParams({ faceThreshold: 0.51, minFaceSize: 48, bodyEnabled: false }), {
+    ...defaults, faceThreshold: 0.51, minFaceSize: 48, bodyEnabled: false,
+  })
+  for (const [parameters, message] of [
+    [{ faceThreshold: 1.1 }, /ArcFace 人脸匹配阈值/],
+    [{ faceDetScore: -0.1 }, /ArcFace 人脸检测最低置信度/],
+    [{ minFaceSize: 4 }, /最小人脸尺寸/],
+    [{ bodyReidThreshold: Number.NaN }, /人体 ReID 匹配阈值/],
+    [{ bodyDetScore: 2 }, /人体检测最低置信度/],
+    [{ continuityMaxGap: 0 }, /连续拍摄最大间隔/],
+    [{ continuityThreshold: 1.5 }, /连续补全人体外观阈值/],
+  ]) assert.throws(() => parseFaceGroupingParams(parameters), message)
+})
+
+test('FaceGroups persists alongside similar groups and AiSelectPhoto, and is sanitized on read', async () => {
+  const { root, folder } = await fixture()
+  try {
+    const service = new ViewAndSelectorService()
+    const params = parseFaceGroupingParams({})
+    await service.saveGrouping(folder, [['a.png']])
+    await service.saveAiSelection(folder, ['a.png'])
+    const saved = await service.saveFaceGroups(folder, {
+      version: 1, generatedAt: '2026-12-27T10:00:00.000Z', params, stats: { peopleCount: 2, provisionalCount: 1 },
+      groups: [
+        {
+          id: 'person-01', name: '人物 01', provisional: false, photos: ['a.png', 'missing.jpg', 'a.png'],
+          evidence: { 'a.png': { methods: ['face', 'body', 'bogus'], score: 0.91 }, 'missing.jpg': { methods: ['face'], score: 0.9 } },
+          cover: { name: 'missing.jpg', kind: 'face' }, faceObservations: 1, bodyObservations: 1,
+        },
+        {
+          id: 'person-02', name: '人物 02', provisional: true, photos: ['B.JPG'],
+          evidence: { 'B.JPG': { methods: ['body'], score: 0.7 } }, cover: { name: 'B.JPG', kind: 'body' },
+        },
+      ],
+      continuity: [{ photo: 'B.JPG' }], failed: [{ name: 'bad.jpg', error: 'x' }],
+    })
+    assert.equal(saved.FaceGroups.groups.length, 2)
+    const file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))
+    assert.equal(file.version, 3)
+    assert.equal(file[AI_SELECTION_KEY][0], 'a.png')
+    assert.deepEqual(file.groups, [['a.png']])
+    assert.deepEqual(file[FACE_GROUPING_KEY].groups[0].photos, ['a.png'], 'missing and duplicate names are removed on write')
+    assert.deepEqual(file[FACE_GROUPING_KEY].groups[0].evidence, { 'a.png': { methods: ['face', 'body'], score: 0.91 } })
+    assert.deepEqual(file[FACE_GROUPING_KEY].groups[0].cover, { name: 'a.png', kind: 'face' })
+
+    const listed = await service.listFolder(folder)
+    const stored = listed.grouping.FaceGroups
+    assert.deepEqual(stored.groups[0].photos, ['a.png'])
+    assert.deepEqual(stored.groups[0].evidence, { 'a.png': { methods: ['face', 'body'], score: 0.91 } })
+    assert.deepEqual(stored.groups[0].cover, { name: 'a.png', kind: 'face' })
+    assert.equal(stored.groups[1].provisional, true)
+    assert.deepEqual(stored.continuity, [{ photo: 'B.JPG' }])
+
+    await service.saveGrouping(folder, [['a.png', 'B.JPG']])
+    let after = await service.listFolder(folder)
+    assert.deepEqual(after.grouping.FaceGroups.groups.map((group) => group.photos), [['a.png'], ['B.JPG']])
+    assert.deepEqual(after.grouping.AiSelectPhoto, ['a.png'])
+    await service.saveAiSelection(folder, ['B.JPG'])
+    after = await service.listFolder(folder)
+    assert.equal(after.grouping.FaceGroups.groups.length, 2)
+    assert.deepEqual(after.grouping.groups, [['a.png', 'B.JPG']])
+    assert.deepEqual(after.grouping.AiSelectPhoto, ['B.JPG'])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test('grouping file persists, reads with the folder, and regrouping can be limited to ungrouped files', async () => {
   const { root, folder } = await fixture()
   try {
@@ -301,9 +378,10 @@ test('grouping file persists, reads with the folder, and regrouping can be limit
     assert.equal(saved.exists, true)
     assert.deepEqual(saved.groups, [['icon.jpg', 'icon-copy.jpg']])
     const file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))
-    assert.equal(file.version, 2)
+    assert.equal(file.version, 3)
     assert.deepEqual(file.groups, [['icon.jpg', 'icon-copy.jpg']])
     assert.deepEqual(file[AI_SELECTION_KEY], [])
+    assert.equal(file.FaceGroups, null)
     assert.ok(file.updatedAt)
 
     const second = await service.listFolder(folder)
@@ -351,9 +429,10 @@ test('output JSON migrates the legacy filename and preserves groups and AiSelect
     assert.deepEqual(savedAi.groups, [['one.jpg']])
     assert.deepEqual(savedAi.AiSelectPhoto, ['two.jpg', 'one.jpg'])
     let file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))
-    assert.equal(file.version, 2)
+    assert.equal(file.version, 3)
     assert.deepEqual(file.groups, [['one.jpg']])
     assert.deepEqual(file.AiSelectPhoto, ['two.jpg', 'one.jpg'])
+    assert.equal(file.FaceGroups, null)
 
     await service.saveGrouping(folder, [['one.jpg', 'two.jpg']])
     file = JSON.parse(await readFile(path.join(folder, GROUP_FILE_NAME), 'utf8'))

@@ -1,0 +1,8 @@
+# Optional local People grouping runtime. Install with:
+#   python -m pip install -r requirements-face.txt
+# Model weights are not bundled; see README "Local people grouping".
+numpy>=1.26
+opencv-python>=4.8
+insightface>=0.7.3
+onnxruntime>=1.17
+openvino>=2023.0

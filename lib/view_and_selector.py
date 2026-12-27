@@ -1008,6 +1008,8 @@ COMMANDS = {
     "single": cmd_single,
     "recycle": cmd_recycle,
     "group": cmd_group,
+    "face_probe": lambda args: __import__("face_grouping").probe_face_grouping(args),
+    "face_group": lambda args: __import__("face_grouping").run_face_grouping(args, progress),
 }
 
 
