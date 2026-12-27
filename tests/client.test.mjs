@@ -253,6 +253,39 @@ test('toolbar removes the standalone Open button, tiles its action row, and expo
   assert.match(source, /\.pc-matchrow \.pc-count \{ flex: 0 0 178px;/)
 })
 
+test('every main-interface button uses the same 32px height as Copy to folder', () => {
+  const rule = source.match(/(\.pc-header \.pc-btn,[\s\S]*?\.pc-group-header \.pc-btn) \{([^}]*)\}/)
+  assert.ok(rule, 'main interface button height rule must exist')
+  for (const selector of [
+    '.pc-header .pc-btn', '.pc-header .pc-icon-btn', '.pc-banner .pc-btn', '.pc-banner .pc-icon-btn',
+    '.pc-toolbar .pc-btn', '.pc-toolbar .pc-icon-btn', '.pc-jobbar .pc-btn', '.pc-group-header .pc-btn',
+  ]) assert.ok(rule[1].includes(selector), `missing main button selector ${selector}`)
+  assert.doesNotMatch(rule[1], /\.pc-modal|\.pc-single/, 'dialog buttons are intentionally outside the main-interface scope')
+  assert.match(rule[2], /\bheight: 32px;/)
+  assert.match(rule[2], /\bmin-height: 32px;/)
+  assert.match(source, /\.pc-header \.pc-icon-btn,\s*\.pc-banner \.pc-icon-btn,\s*\.pc-toolbar \.pc-icon-btn \{ width: 32px; \}/)
+  assert.match(source, /\.pc-actionrow \.pc-btn \{[^}]*min-height: 32px;/, 'Copy to folder remains a 32px reference button')
+})
+
+test('narrow toolbar stacks the match/info rows and all action-row buttons vertically', () => {
+  assert.match(source, /\.pc-toolbar \{[^}]*container-type: inline-size; container-name: pc-toolbar;/)
+  const start = source.indexOf('@container pc-toolbar (max-width: 1080px) {')
+  const end = source.indexOf('\n`', start)
+  assert.ok(start >= 0 && end > start)
+  const block = source.slice(start, end)
+  assert.match(block, /\.pc-matchrow \{ flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; \}/)
+  assert.match(block, /\.pc-matchrow \.pc-match \{[^}]*width: 100%;[^}]*flex-direction: column;[^}]*align-items: stretch;/)
+  assert.match(block, /\.pc-matchrow > \.pc-group \{[^}]*width: 100%;[^}]*flex-direction: column;[^}]*align-items: stretch;/)
+  assert.match(block, /\.pc-matchrow \.pc-btn \{[^}]*width: 100%;[^}]*min-width: 0;/)
+  assert.match(block, /\.pc-matchrow \.pc-count \{[^}]*width: 100%;[^}]*text-align: left;[^}]*white-space: normal;/)
+  assert.match(block, /\.pc-matchrow \.pc-zoom \{[^}]*width: 100%;[^}]*justify-content: flex-start;/)
+  assert.match(block, /\.pc-actionrow \{ flex-direction: column; align-items: stretch; flex-wrap: nowrap; \}/)
+  assert.match(block, /\.pc-actionrow \.pc-actiongroup \{[^}]*width: 100%;[^}]*flex-direction: column;[^}]*align-items: stretch;/)
+  assert.match(block, /\.pc-actionrow \.pc-btn \{[^}]*width: 100%;[^}]*min-height: 32px;/)
+  assert.match(block, /\.pc-actionrow \.pc-btn > svg \{ display: block; \}/)
+  assert.match(block, /\.pc-actionrow \.pc-key \{ display: inline-flex; /)
+})
+
 test('single-column zoom text adds the percent sign exactly once', () => {
   const { definition, fakeReact } = loadFactory()
   const { formatPercent } = definition.factory(() => fakeReact).__helpers

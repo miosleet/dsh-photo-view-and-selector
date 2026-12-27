@@ -1088,7 +1088,7 @@ window.__ModuleLoader__.load({
 .pc-input:hover, .pc-select:hover { border-color: var(--dsw-alias-label-secondary); }
 .pc-input:focus, .pc-select:focus { border-color: var(--dsw-alias-brand-primary); }
 .pc-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .8; }
-.pc-toolbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 0 18px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.pc-toolbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 0 18px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); container-type: inline-size; container-name: pc-toolbar; }
 .pc-toolrow { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
 .pc-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pc-actionrow { width: 100%; flex-wrap: nowrap; container-type: inline-size; }
@@ -1258,6 +1258,33 @@ window.__ModuleLoader__.load({
   .pc-tier-grid { grid-template-columns: 1fr; }
   .pc-tier-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pc-face-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.pc-header .pc-btn,
+.pc-header .pc-icon-btn,
+.pc-banner .pc-btn,
+.pc-banner .pc-icon-btn,
+.pc-toolbar .pc-btn,
+.pc-toolbar .pc-icon-btn,
+.pc-jobbar .pc-btn,
+.pc-group-header .pc-btn {
+  height: 32px;
+  min-height: 32px;
+}
+.pc-header .pc-icon-btn,
+.pc-banner .pc-icon-btn,
+.pc-toolbar .pc-icon-btn { width: 32px; }
+@container pc-toolbar (max-width: 1080px) {
+  .pc-matchrow { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; }
+  .pc-matchrow .pc-match { flex: 0 0 auto; width: 100%; min-width: 0; max-width: none; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+  .pc-matchrow > .pc-group { flex: 0 0 auto; width: 100%; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+  .pc-matchrow .pc-btn { flex: 0 0 auto; width: 100%; min-width: 0; padding-left: 10px; padding-right: 10px; }
+  .pc-matchrow .pc-count { flex: 0 0 auto; width: 100%; min-width: 0; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; }
+  .pc-matchrow .pc-zoom { flex: 0 0 auto; width: 100%; justify-content: flex-start; }
+  .pc-actionrow { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+  .pc-actionrow .pc-actiongroup { flex: 0 0 auto; width: 100%; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+  .pc-actionrow .pc-btn { flex: 0 0 auto; width: 100%; min-height: 32px; padding-left: 10px; padding-right: 10px; gap: 5px; overflow: visible; font-size: 12px; }
+  .pc-actionrow .pc-btn > svg { display: block; }
+  .pc-actionrow .pc-key { display: inline-flex; padding: 1px 4px; font-size: 10px; line-height: 1.2; }
 }
 `
     // </style>

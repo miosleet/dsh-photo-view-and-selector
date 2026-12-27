@@ -1,8 +1,8 @@
 {
   "name": "dsh-photo-view-and-selector",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
-  "description": "DeepSeek Harness 的选片助手：缩略图网格、按文件名选片、ArcFace + 人体 ReID 人物分组、相似分组、DeepSeek Flash 自动选片、复制/移动/回收、缩略图拼接与图片调整导出，支持 RAW。",
+  "description": "DeepSeek Harness 的选片助手：缩略图网格、统一高度与窄屏纵向堆叠的响应式工具栏、按文件名选片、ArcFace + 人体 ReID 人物分组、相似分组、DeepSeek Flash 自动选片、复制/移动/回收、缩略图拼接与图片调整导出，支持 RAW。",
   "license": "CC-BY-NC-SA-4.0",
   "author": "MioSleet",
   "repository": {
