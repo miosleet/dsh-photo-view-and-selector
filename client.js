@@ -1088,22 +1088,22 @@ window.__ModuleLoader__.load({
 .pc-input:hover, .pc-select:hover { border-color: var(--dsw-alias-label-secondary); }
 .pc-input:focus, .pc-select:focus { border-color: var(--dsw-alias-brand-primary); }
 .pc-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .8; }
-.pc-toolbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 0 18px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); container-type: inline-size; container-name: pc-toolbar; }
+.pc-toolbar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 0 18px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .pc-toolrow { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
 .pc-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.pc-actionrow { width: 100%; flex-wrap: nowrap; container-type: inline-size; }
-.pc-actionrow .pc-actiongroup { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: nowrap; gap: 4px; }
-.pc-actionrow .pc-btn { flex: 1 1 0; min-width: 0; min-height: 32px; padding: 0 4px; gap: 3px; overflow: hidden; white-space: nowrap; font-size: 11.5px; }
-.pc-actionrow .pc-btn > svg { display: none; }
+.pc-actionrow { width: 100%; }
+.pc-actionrow .pc-actiongroup { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.pc-actionrow .pc-btn { flex: 1 0 auto; min-width: max-content; min-height: 32px; padding: 0 10px; gap: 4px; overflow: visible; white-space: nowrap; font-size: 12px; }
+.pc-actionrow .pc-btn > svg { display: block; }
 .pc-actionrow .pc-divider { flex: 0 0 1px; margin: 0 2px; }
 .pc-key { flex: 0 0 auto; padding: 1px 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 4px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-family: ui-monospace, Consolas, monospace; font-size: 10px; font-weight: 500; line-height: 1.2; }
-.pc-actionrow .pc-key { font-size: 8.5px; padding: 0 2px; line-height: 1.35; }
 .pc-divider { width: 1px; height: 20px; background: var(--dsw-alias-border-l1); margin: 0 3px; }
-.pc-matchrow { width: 100%; flex-wrap: nowrap; }
-.pc-matchrow .pc-match { flex: 1 1 auto; min-width: 80px; max-width: none; flex-wrap: nowrap; }
-.pc-matchrow .pc-match .pc-input { flex: 1 1 auto; min-width: 0; }
+.pc-matchrow { width: 100%; }
+.pc-matchrow .pc-match { flex: 1 1 280px; min-width: 0; max-width: none; flex-wrap: wrap; }
+.pc-matchrow .pc-match .pc-input { flex: 1 1 140px; min-width: 80px; }
+.pc-matchrow > .pc-group:not(.pc-match) { display: contents; }
 .pc-matchrow .pc-btn { flex: 0 0 auto; min-width: 84px; }
-.pc-matchrow .pc-count { flex: 0 0 178px; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+.pc-matchrow .pc-count { flex: 0 0 auto; max-width: 100%; min-width: 0; text-align: right; white-space: normal; overflow: visible; text-overflow: clip; }
 .pc-matchrow .pc-zoom { flex: 0 0 auto; margin-left: 0; }
 .pc-match { flex: 1 1 250px; min-width: 180px; max-width: 520px; }
 .pc-count { color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
@@ -1232,22 +1232,6 @@ window.__ModuleLoader__.load({
 @media (max-width: 980px) {
   .pc-single-editor { flex-basis: 300px; width: 300px; }
   .pc-subtitle { display: none; }
-  .pc-actionrow .pc-btn { flex-basis: 0; padding-left: 3px; padding-right: 3px; gap: 2px; font-size: 11px; }
-  .pc-actionrow .pc-divider { display: none; }
-  .pc-matchrow .pc-match { min-width: 60px; }
-  .pc-matchrow .pc-btn { min-width: 72px; padding-left: 6px; padding-right: 6px; }
-  .pc-matchrow .pc-count { flex-basis: 134px; font-size: 11px; }
-  .pc-matchrow .pc-zoom-label { min-width: 64px; font-size: 11px; }
-  .pc-matchrow .pc-key { font-size: 9px; padding: 0 3px; }
-}
-@container (max-width: 1350px) {
-  .pc-actionrow .pc-btn { padding-left: 3px; padding-right: 3px; gap: 2px; font-size: 10.5px; }
-  .pc-actionrow .pc-key { font-size: 7.5px; padding: 0 2px; }
-  .pc-actionrow .pc-divider { display: none; }
-}
-@container (max-width: 1120px) {
-  .pc-actionrow .pc-btn { font-size: 11px; }
-  .pc-actionrow .pc-key { display: none; }
 }
 @media (max-width: 760px) {
   .pc-modal-overlay { padding: 10px; }
@@ -1273,19 +1257,6 @@ window.__ModuleLoader__.load({
 .pc-header .pc-icon-btn,
 .pc-banner .pc-icon-btn,
 .pc-toolbar .pc-icon-btn { width: 32px; }
-@container pc-toolbar (max-width: 1080px) {
-  .pc-matchrow { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; }
-  .pc-matchrow .pc-match { flex: 0 0 auto; width: 100%; min-width: 0; max-width: none; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
-  .pc-matchrow > .pc-group { flex: 0 0 auto; width: 100%; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
-  .pc-matchrow .pc-btn { flex: 0 0 auto; width: 100%; min-width: 0; padding-left: 10px; padding-right: 10px; }
-  .pc-matchrow .pc-count { flex: 0 0 auto; width: 100%; min-width: 0; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; }
-  .pc-matchrow .pc-zoom { flex: 0 0 auto; width: 100%; justify-content: flex-start; }
-  .pc-actionrow { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
-  .pc-actionrow .pc-actiongroup { flex: 0 0 auto; width: 100%; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
-  .pc-actionrow .pc-btn { flex: 0 0 auto; width: 100%; min-height: 32px; padding-left: 10px; padding-right: 10px; gap: 5px; overflow: visible; font-size: 12px; }
-  .pc-actionrow .pc-btn > svg { display: block; }
-  .pc-actionrow .pc-key { display: inline-flex; padding: 1px 4px; font-size: 10px; line-height: 1.2; }
-}
 `
     // </style>
 
@@ -4297,7 +4268,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'pc-toolrow pc-matchrow' },
           h('form', { className: 'pc-match pc-group', onSubmit: (event) => { event.preventDefault(); void submitMatch() } },
             h('input', {
-              className: 'pc-input', style: { flex: '1 1 auto', minWidth: 0 }, value: nameQuery, spellCheck: false,
+              className: 'pc-input', value: nameQuery, spellCheck: false,
               placeholder: tr('按文件名匹配，多个用逗号分隔'), 'aria-label': tr('按文件名匹配，多个用逗号分隔'),
               onChange: (event) => { queryOverrideRef.current = null; setNameQuery(event.target.value) },
             }),

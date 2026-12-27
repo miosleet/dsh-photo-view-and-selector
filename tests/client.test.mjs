@@ -238,10 +238,10 @@ test('tileMetrics reserves placeholder grid slots and clamps the single-column h
   assert.equal(tileMetrics(8, 1000, 10, 0, 999).offsetX, 420)
 })
 
-test('toolbar removes the standalone Open button, tiles its action row, and exposes shortcut tooltips', () => {
+test('toolbar removes the standalone Open button, wraps its action row, and exposes shortcut tooltips', () => {
   assert.doesNotMatch(source, /tr\('打开'\)/)
   assert.match(source, /className: 'pc-toolrow pc-actionrow'/)
-  assert.match(source, /\.pc-actionrow \.pc-btn \{ flex: 1 1 0;/)
+  assert.match(source, /\.pc-actionrow \.pc-btn \{ flex: 1 0 auto; min-width: max-content;/)
   assert.match(source, /title: tr\('全选 \(Ctrl\+A\)'\)/)
   assert.match(source, /title: tr\('全不选 \(Esc\)'\)/)
   assert.match(source, /title: tr\('按文件名匹配 \(Enter\)'\)/)
@@ -249,8 +249,8 @@ test('toolbar removes the standalone Open button, tiles its action row, and expo
   assert.match(source, /className: 'pc-key'/)
   assert.match(source, /h\('kbd', \{ className: 'pc-key' \}, 'Ctrl\+C'\)/)
   assert.match(source, /className: 'pc-toolrow pc-matchrow'/)
-  assert.match(source, /\.pc-matchrow \.pc-match \{ flex: 1 1 auto;/)
-  assert.match(source, /\.pc-matchrow \.pc-count \{ flex: 0 0 178px;/)
+  assert.match(source, /\.pc-matchrow \.pc-match \{ flex: 1 1 280px;/)
+  assert.match(source, /\.pc-matchrow \.pc-count \{ flex: 0 0 auto;/)
 })
 
 test('every main-interface button uses the same 32px height as Copy to folder', () => {
@@ -267,23 +267,24 @@ test('every main-interface button uses the same 32px height as Copy to folder', 
   assert.match(source, /\.pc-actionrow \.pc-btn \{[^}]*min-height: 32px;/, 'Copy to folder remains a 32px reference button')
 })
 
-test('narrow toolbar stacks the match/info rows and all action-row buttons vertically', () => {
-  assert.match(source, /\.pc-toolbar \{[^}]*container-type: inline-size; container-name: pc-toolbar;/)
-  const start = source.indexOf('@container pc-toolbar (max-width: 1080px) {')
-  const end = source.indexOf('\n`', start)
-  assert.ok(start >= 0 && end > start)
-  const block = source.slice(start, end)
-  assert.match(block, /\.pc-matchrow \{ flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; \}/)
-  assert.match(block, /\.pc-matchrow \.pc-match \{[^}]*width: 100%;[^}]*flex-direction: column;[^}]*align-items: stretch;/)
-  assert.match(block, /\.pc-matchrow > \.pc-group \{[^}]*width: 100%;[^}]*flex-direction: column;[^}]*align-items: stretch;/)
-  assert.match(block, /\.pc-matchrow \.pc-btn \{[^}]*width: 100%;[^}]*min-width: 0;/)
-  assert.match(block, /\.pc-matchrow \.pc-count \{[^}]*width: 100%;[^}]*text-align: left;[^}]*white-space: normal;/)
-  assert.match(block, /\.pc-matchrow \.pc-zoom \{[^}]*width: 100%;[^}]*justify-content: flex-start;/)
-  assert.match(block, /\.pc-actionrow \{ flex-direction: column; align-items: stretch; flex-wrap: nowrap; \}/)
-  assert.match(block, /\.pc-actionrow \.pc-actiongroup \{[^}]*width: 100%;[^}]*flex-direction: column;[^}]*align-items: stretch;/)
-  assert.match(block, /\.pc-actionrow \.pc-btn \{[^}]*width: 100%;[^}]*min-height: 32px;/)
-  assert.match(block, /\.pc-actionrow \.pc-btn > svg \{ display: block; \}/)
-  assert.match(block, /\.pc-actionrow \.pc-key \{ display: inline-flex; /)
+test('toolbar controls wrap progressively by content width without forced stacking or clipped labels', () => {
+  const cssStart = source.indexOf('const CSS = `')
+  const cssEnd = source.indexOf('\n`', cssStart)
+  const css = source.slice(cssStart, cssEnd)
+  assert.doesNotMatch(css, /@container[^{]*\{\s*\.pc-(?:matchrow|actionrow)/, 'toolbar rows must not switch layout at a fixed breakpoint')
+  assert.doesNotMatch(css, /\.pc-toolbar \{[^}]*container-(?:type|name):/, 'toolbar rows must wrap by available width instead of a container-query breakpoint')
+  assert.doesNotMatch(css, /\.pc-actionrow \.pc-key \{[^}]*display:\s*none/, 'shortcut labels must remain readable at every width')
+  assert.doesNotMatch(css, /\.pc-actionrow \.pc-btn > svg \{[^}]*display:\s*none/, 'action icons must remain visible at every width')
+  assert.match(css, /\.pc-actionrow \.pc-actiongroup \{[^}]*flex-wrap: wrap; gap: 5px; \}/)
+  assert.match(css, /\.pc-actionrow \.pc-btn \{[^}]*flex: 1 0 auto; min-width: max-content;[^}]*overflow: visible; white-space: nowrap; font-size: 12px; \}/)
+  assert.match(css, /\.pc-actionrow \.pc-btn > svg \{ display: block; \}/)
+  assert.match(css, /\.pc-matchrow \{ width: 100%; \}/)
+  assert.match(css, /\.pc-matchrow \.pc-match \{ flex: 1 1 280px; min-width: 0; max-width: none; flex-wrap: wrap; \}/)
+  assert.match(css, /\.pc-matchrow \.pc-match \.pc-input \{ flex: 1 1 140px; min-width: 80px; \}/)
+  assert.match(css, /\.pc-matchrow > \.pc-group:not\(\.pc-match\) \{ display: contents; \}/, 'selection and zoom groups must expose their buttons to the wrapping row without dissolving the search form')
+  assert.match(css, /\.pc-matchrow \.pc-btn \{ flex: 0 0 auto; min-width: 84px; \}/)
+  assert.match(css, /\.pc-matchrow \.pc-count \{[^}]*max-width: 100%;[^}]*white-space: normal; overflow: visible; text-overflow: clip; \}/)
+  assert.match(css, /\.pc-matchrow \.pc-zoom \{ flex: 0 0 auto; margin-left: 0; \}/)
 })
 
 test('single-column zoom text adds the percent sign exactly once', () => {
